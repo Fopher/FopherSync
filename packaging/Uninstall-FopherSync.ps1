@@ -330,7 +330,7 @@ $btnUninstall.Add_Click({
 
     $summaryMsg = "FopherSync has been successfully uninstalled from your computer.`n`nActions performed:`n"
     foreach ($a in $actions) {
-        $summaryMsg += "• $a`n"
+        $summaryMsg += "- $a`n"
     }
 
     [System.Windows.Forms.MessageBox]::Show(

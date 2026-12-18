@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using FopherSync.Core.Models;
+using FopherSync.Core.Security;
 using FopherSync.Core.Services;
 
 namespace FopherSync.Scheduler;
@@ -19,7 +20,7 @@ public class TaskSchedulerService
     /// Creates or updates the master daily scheduled task using schtasks.exe.
     /// The task is named "FopherSync" in the root of Task Scheduler.
     /// </summary>
-    public bool SyncMasterSchedule(AppSettings settings, string executablePath)
+    public bool SyncMasterSchedule(AppSettings settings, string executablePath, bool requireHighestPrivileges = false)
     {
         LastError = null;
         LastOutput = null;
@@ -51,19 +52,38 @@ public class TaskSchedulerService
             // Build /TR value: \"C:\path\to\FopherSync.exe\" --run-all-scheduled
             var trInner = "\\\"" + executablePath + "\\\" --run-all-scheduled";
 
+            bool isElevated = ElevationHelper.IsElevated();
+            if (!isElevated)
+            {
+                if (TryGetExistingElevatedTaskMatch(TaskName, triggerTime, executablePath))
+                {
+                    LastOutput = "Existing elevated scheduled task is already up to date.";
+                    return true;
+                }
+
+                if (requireHighestPrivileges)
+                {
+                    LastError = "Administrator privileges are required to register or update the scheduled task with 'Run with highest privileges' (needed for jobs using Backup Mode & Preserve NTFS Permissions). Restart FopherSync as Administrator or run 'Run Once Only - Enable Task Scheduler Backups.bat'.";
+                    return false;
+                }
+            }
+
+            var rlFlag = (requireHighestPrivileges && isElevated) ? " /RL HIGHEST" : "";
+
             // Try standard creation first (without /RL HIGHEST so standard users don't get 'Access is denied')
             var args = "/Create /F" +
                        " /TN \"" + TaskName + "\"" +
                        " /SC DAILY" +
                        " /ST " + triggerTime +
-                       " /TR \"" + trInner + "\"";
+                       " /TR \"" + trInner + "\"" +
+                       rlFlag;
 
             var (exitCode, output, error) = RunSchtasks(args);
 
             if (exitCode != 0)
             {
                 // Fallback attempt: if 'FopherSync' has an existing orphaned/locked registry key, try 'FopherSync Backup'
-                var fallbackArgs = "/Create /F /TN \"FopherSync Backup\" /SC DAILY /ST " + triggerTime + " /TR \"" + trInner + "\"";
+                var fallbackArgs = "/Create /F /TN \"FopherSync Backup\" /SC DAILY /ST " + triggerTime + " /TR \"" + trInner + "\"" + rlFlag;
                 var (fbExitCode, fbOutput, fbError) = RunSchtasks(fallbackArgs);
                 if (fbExitCode == 0)
                 {
@@ -160,6 +180,23 @@ public class TaskSchedulerService
         {
             Debug.WriteLine($"Failed to apply advanced task settings: {ex.Message}");
             // Non-fatal
+        }
+    }
+
+    private static bool TryGetExistingElevatedTaskMatch(string taskName, string triggerTime, string executablePath)
+    {
+        try
+        {
+            var (exitCode, output, _) = RunSchtasks($"/Query /TN \"{taskName}\" /XML");
+            if (exitCode != 0 || string.IsNullOrWhiteSpace(output)) return false;
+
+            return output.Contains("<RunLevel>HighestAvailable</RunLevel>", StringComparison.OrdinalIgnoreCase)
+                && output.Contains($"T{triggerTime}:", StringComparison.OrdinalIgnoreCase)
+                && output.Contains(executablePath, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 

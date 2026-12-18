@@ -95,10 +95,12 @@ public static class BackupArchiver
         var archivePath = ResolveArchivePath(dest, oldTime);
         log?.Invoke($"[ARCHIVE] Preserving previous backup -> {archivePath}");
 
+        var copyFlags = job.PreserveSecurityPermissions ? "/B /COPY:DATS /DCOPY:DAT" : "/COPY:DAT /DCOPY:DAT";
+
         var psi = new ProcessStartInfo
         {
             FileName = "robocopy.exe",
-            Arguments = $"{RoboCopyArgsBuilder.FormatPathForCli(dest)} \"{archivePath}\" *.* /E /COPY:DAT /DCOPY:DAT " +
+            Arguments = $"{RoboCopyArgsBuilder.FormatPathForCli(dest)} \"{archivePath}\" *.* /E {copyFlags} " +
                         $"/R:{Math.Clamp(job.RetryCount, 0, 10)} /W:{Math.Clamp(job.RetryWaitSeconds, 0, 60)} " +
                         $"/MT:{Math.Clamp(job.ThreadCount, 1, 64)} /NP /NFL /NDL /NJH",
             RedirectStandardOutput = true,

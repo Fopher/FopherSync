@@ -73,6 +73,12 @@
 
                     <!-- Right: Schedule Status & Utility Buttons -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <Border x:Name="BdrAdminBadge" Visibility="Collapsed"
+                                Background="#132A1F" BorderBrush="{DynamicResource SuccessGreenBrush}" BorderThickness="1"
+                                CornerRadius="10" Padding="8,2" Margin="0,0,10,0" VerticalAlignment="Center"
+                                ToolTip="Running as Administrator (Backup Mode &amp; NTFS Permissions ready)">
+                            <TextBlock Text="🛡️ Admin" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SuccessGreenBrush}" VerticalAlignment="Center" />
+                        </Border>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
                             <Ellipse x:Name="DotSchedulerStatus" Width="7" Height="7" Fill="{DynamicResource SuccessGreenBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
                             <TextBlock x:Name="TxtSidebarSchedulerStatus" Text="Scheduler Ready" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
@@ -256,7 +262,24 @@
 
                         <!-- Safety Options -->
                         <TextBlock Text="Safety &amp; Protection Rails" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,8" />
-                        <CheckBox x:Name="ChkAbortIfSourceEmpty" Content="Abort immediately if source is empty or unmounted (Prevents accidental destination wipe)" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,16" />
+                        <CheckBox x:Name="ChkAbortIfSourceEmpty" Content="Abort immediately if source is empty or unmounted (Prevents accidental destination wipe)" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="ChkPreserveSecurityPermissions"
+                                  Content="🔒 Backup Mode &amp; Preserve NTFS Permissions (/B /COPY:DATS /SECFIX) — copies ACL-locked files without losing their lock"
+                                  Checked="OnPreserveSecurityChanged" Unchecked="OnPreserveSecurityChanged"
+                                  Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                        <Border x:Name="BdrPreserveSecurityInfo" Visibility="Collapsed"
+                                Background="{DynamicResource BgDarkBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                                CornerRadius="6" Padding="12" Margin="24,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="• Runs RoboCopy in Backup Mode (/B) with NTFS permissions (/COPY:DATS /SECFIX), keeping source locks intact and preserving those locks on the backup copy."
+                                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                <TextBlock Text="• Requires running FopherSync as Administrator (keeps your same Windows login so saved credentials keep working) and an NTFS destination (or NAS/SMB share where your login has Full Control / Change Permissions)."
+                                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                                <Button x:Name="BtnRestartAsAdminInEditor" Content="🛡️ Restart as Administrator"
+                                        Click="OnRestartAsAdminClick" Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,8,0,0" HorizontalAlignment="Left" Padding="10,6" FontSize="12" />
+                            </StackPanel>
+                        </Border>
 
                         <!-- Iterative Backups -->
                         <TextBlock Text="Iterative Backups" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,8" />
@@ -827,7 +850,7 @@
                                     </Grid>
 
                                     <!-- Topic Name & Actions -->
-                                    <TextBlock Text="ntfy Topic (Pick a topic name, e.g. FopherSync)" Margin="0,0,0,4" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="ntfy Topic (Default: FopherSync)" Margin="0,0,0,4" Foreground="{DynamicResource TextPrimaryBrush}" />
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />

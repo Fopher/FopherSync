@@ -17,6 +17,9 @@ public class BackupJob
     public bool AbortIfSourceEmpty { get; set; } = true;
     public bool VerifyHashAfterCopy { get; set; } = false;
 
+    // Backup Mode & NTFS Permissions (/B /COPY:DATS /SECFIX) - requires Administrator elevation
+    public bool PreserveSecurityPermissions { get; set; } = false;
+
     // Iterative backups: preserve the previous backup as "Name_yyyy-MM-dd" before each run
     public bool KeepIterations { get; set; } = false;
     public bool UseGlobalRetention { get; set; } = true;

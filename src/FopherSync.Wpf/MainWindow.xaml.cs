@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using FopherSync.Core.Engine;
 using FopherSync.Core.Models;
+using FopherSync.Core.Security;
 using FopherSync.Core.Services;
 using FopherSync.Notifications;
 using FopherSync.Scheduler;
@@ -52,6 +53,8 @@ public partial class MainWindow : Window
     {
         _jobs = _configService.LoadJobs();
         TimeZoneHelper.CurrentTimeZoneId = _settings.TimeZoneId;
+        if (BdrAdminBadge != null)
+            BdrAdminBadge.Visibility = ElevationHelper.IsElevated() ? Visibility.Visible : Visibility.Collapsed;
         RefreshDashboard();
         PopulateSettingsForm();
 
@@ -59,7 +62,7 @@ public partial class MainWindow : Window
         var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
         if (!string.IsNullOrEmpty(exePath))
         {
-            var success = _schedulerService.SyncMasterSchedule(_settings, exePath);
+            var success = _schedulerService.SyncMasterSchedule(_settings, exePath, AnyScheduledJobRequiresAdmin());
             if (!success && _settings.ScheduleEnabled)
             {
                 TxtSidebarSchedulerStatus.Text = "⚠️ Schedule Unsynced";
@@ -171,6 +174,8 @@ public partial class MainWindow : Window
             var job = _jobs.FirstOrDefault(j => j.Id == jobId);
             if (job != null)
             {
+                if (!EnsureElevatedForJobs(new[] { job })) return;
+
                 // Double confirmation if destructive mode
                 if (job.Mode == BackupMode.Mirror || job.Mode == BackupMode.Move)
                 {
@@ -221,6 +226,7 @@ public partial class MainWindow : Window
             var job = _jobs.FirstOrDefault(j => j.Id == jobId);
             if (job != null)
             {
+                if (!EnsureElevatedForJobs(new[] { job })) return;
                 await ExecuteJobAsync(job, isDryRun: true);
             }
         }
@@ -242,6 +248,8 @@ public partial class MainWindow : Window
             MessageBox.Show("No backup jobs exist. Click '+ Create New Job' to set one up.", "No Jobs", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+
+        if (!EnsureElevatedForJobs(scheduledJobs)) return;
 
         // Switch to history/console view immediately so user sees live progress
         NavHistoryRadio.IsChecked = true;
@@ -618,6 +626,8 @@ public partial class MainWindow : Window
         EdtDestinationPath.Text = job.DestinationPath;
         CmbBackupMode.SelectedIndex = (int)job.Mode;
         ChkAbortIfSourceEmpty.IsChecked = job.AbortIfSourceEmpty;
+        ChkPreserveSecurityPermissions.IsChecked = job.PreserveSecurityPermissions;
+        UpdatePreserveSecurityPanel();
         ChkEnableSchedule.IsChecked = job.IsScheduled;
         ChkKeepIterations.IsChecked = job.KeepIterations;
         RdoUseGlobalRetention.IsChecked = job.UseGlobalRetention;
@@ -625,6 +635,64 @@ public partial class MainWindow : Window
         EdtJobRetentionCount.Text = Math.Max(0, job.RetentionCount).ToString();
         PanelIterationOptions.Visibility = job.KeepIterations ? Visibility.Visible : Visibility.Collapsed;
         BdrDestructiveWarning.Visibility = (job.Mode == BackupMode.Mirror || job.Mode == BackupMode.Move) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnPreserveSecurityChanged(object sender, RoutedEventArgs e)
+    {
+        UpdatePreserveSecurityPanel();
+    }
+
+    private void UpdatePreserveSecurityPanel()
+    {
+        if (BdrPreserveSecurityInfo == null || ChkPreserveSecurityPermissions == null) return;
+        bool isEnabled = ChkPreserveSecurityPermissions.IsChecked == true;
+        BdrPreserveSecurityInfo.Visibility = isEnabled ? Visibility.Visible : Visibility.Collapsed;
+        if (BtnRestartAsAdminInEditor != null)
+            BtnRestartAsAdminInEditor.Visibility = ElevationHelper.IsElevated() ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private bool AnyScheduledJobRequiresAdmin()
+    {
+        var hasExplicitSchedule = _jobs.Any(j => j.IsScheduled);
+        return _jobs.Any(j => j.PreserveSecurityPermissions && (j.IsScheduled || !hasExplicitSchedule));
+    }
+
+    private void RestartAsAdminAndExit()
+    {
+        if (App.TryRestartAsAdministrator(out var error))
+        {
+            _isExplicitExit = true;
+            try { MyTaskbarIcon.Dispose(); } catch { }
+            Close();
+            Application.Current.Shutdown();
+        }
+        else if (!string.IsNullOrWhiteSpace(error))
+        {
+            MessageBox.Show($"Could not restart as Administrator:\n{error}", "Elevation Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OnRestartAsAdminClick(object sender, RoutedEventArgs e)
+    {
+        RestartAsAdminAndExit();
+    }
+
+    private bool EnsureElevatedForJobs(IEnumerable<BackupJob> jobsToRun)
+    {
+        if (!jobsToRun.Any(j => j.PreserveSecurityPermissions) || ElevationHelper.IsElevated())
+            return true;
+
+        var res = MessageBox.Show(
+            "One or more selected jobs use 'Backup Mode & Preserve NTFS Permissions' (/B /COPY:DATS /SECFIX), which requires Administrator privileges.\n\n" +
+            "Restart FopherSync as Administrator now? (Your current Windows login and saved credentials stay the same.)",
+            "Administrator Privileges Required",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+
+        if (res == MessageBoxResult.Yes)
+            RestartAsAdminAndExit();
+
+        return false;
     }
 
     private void OnKeepIterationsChanged(object sender, RoutedEventArgs e)
@@ -680,6 +748,7 @@ public partial class MainWindow : Window
         _currentEditingJob.DestinationPath = EdtDestinationPath.Text.Trim();
         _currentEditingJob.Mode = (BackupMode)CmbBackupMode.SelectedIndex;
         _currentEditingJob.AbortIfSourceEmpty = ChkAbortIfSourceEmpty.IsChecked == true;
+        _currentEditingJob.PreserveSecurityPermissions = ChkPreserveSecurityPermissions.IsChecked == true;
         _currentEditingJob.IsScheduled = ChkEnableSchedule.IsChecked == true;
         _currentEditingJob.KeepIterations = ChkKeepIterations.IsChecked == true;
         _currentEditingJob.UseGlobalRetention = RdoUseGlobalRetention.IsChecked == true;
@@ -695,14 +764,33 @@ public partial class MainWindow : Window
         var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
         if (!string.IsNullOrEmpty(exePath))
         {
-            var syncOk = _schedulerService.SyncMasterSchedule(_settings, exePath);
+            var requiresAdmin = AnyScheduledJobRequiresAdmin();
+            var syncOk = _schedulerService.SyncMasterSchedule(_settings, exePath, requiresAdmin);
             if (!syncOk && _settings.ScheduleEnabled)
             {
-                MessageBox.Show(
-                    $"Job saved, but the scheduled task could not be updated in Windows Task Scheduler.\n\n" +
-                    $"Error: {_schedulerService.LastError}\n\n" +
-                    "Try running FopherSync as Administrator once.",
-                    "Task Scheduler Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (requiresAdmin && !ElevationHelper.IsElevated())
+                {
+                    var restartRes = MessageBox.Show(
+                        "Job saved! However, because a scheduled job uses Backup Mode & NTFS Permissions, the Windows scheduled task must be registered with 'Run with highest privileges'.\n\n" +
+                        "Restart FopherSync as Administrator now to update the scheduled task?",
+                        "Task Scheduler Elevation Required",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+
+                    if (restartRes == MessageBoxResult.Yes)
+                    {
+                        RestartAsAdminAndExit();
+                        return;
+                    }
+                }
+                else
+                {
+                    MessageBox.Show(
+                        $"Job saved, but the scheduled task could not be updated in Windows Task Scheduler.\n\n" +
+                        $"Error: {_schedulerService.LastError}\n\n" +
+                        "Try running FopherSync as Administrator once.",
+                        "Task Scheduler Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
         }
 
@@ -724,7 +812,7 @@ public partial class MainWindow : Window
                 var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
                 if (!string.IsNullOrEmpty(exePath))
                 {
-                    _schedulerService.SyncMasterSchedule(_settings, exePath);
+                    _schedulerService.SyncMasterSchedule(_settings, exePath, AnyScheduledJobRequiresAdmin());
                 }
 
                 _historyJobFilterInitialized = false;
@@ -902,7 +990,7 @@ public partial class MainWindow : Window
         var n = _settings.Notifications;
         ChkNtfyEnabled.IsChecked = n.NtfyEnabled;
         EdtNtfyServerUrl.Text = string.IsNullOrWhiteSpace(n.NtfyServerUrl) ? "https://ntfy.sh" : n.NtfyServerUrl;
-        EdtNtfyTopic.Text = n.NtfyTopic;
+        EdtNtfyTopic.Text = string.IsNullOrWhiteSpace(n.NtfyTopic) ? "FopherSync" : n.NtfyTopic;
         EdtNtfyTokenPass.Password = n.NtfyToken ?? "";
         EdtNtfyTokenText.Text = n.NtfyToken ?? "";
         EdtNtfyTokenPass.Visibility = Visibility.Visible;
@@ -1089,7 +1177,7 @@ public partial class MainWindow : Window
         var n = _settings.Notifications;
         n.NtfyEnabled = ChkNtfyEnabled.IsChecked == true;
         n.NtfyServerUrl = string.IsNullOrWhiteSpace(EdtNtfyServerUrl.Text) ? "https://ntfy.sh" : EdtNtfyServerUrl.Text.Trim();
-        n.NtfyTopic = EdtNtfyTopic.Text.Trim();
+        n.NtfyTopic = string.IsNullOrWhiteSpace(EdtNtfyTopic.Text) ? "FopherSync" : EdtNtfyTopic.Text.Trim();
         n.NtfyToken = GetNtfyTokenFromUi();
 
         n.DiscordEnabled = ChkDiscordEnabled.IsChecked == true;
@@ -1120,15 +1208,34 @@ public partial class MainWindow : Window
         var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
         if (!string.IsNullOrEmpty(exePath))
         {
-            var success = _schedulerService.SyncMasterSchedule(_settings, exePath);
+            var requiresAdmin = AnyScheduledJobRequiresAdmin();
+            var success = _schedulerService.SyncMasterSchedule(_settings, exePath, requiresAdmin);
             if (!success && _settings.ScheduleEnabled)
             {
                 RefreshDashboard();
-                MessageBox.Show(
-                    $"Settings saved, but the scheduled task could NOT be registered in Windows Task Scheduler.\n\n" +
-                    $"Error: {_schedulerService.LastError}\n\n" +
-                    "Try running FopherSync as Administrator once to create the task.",
-                    "Task Scheduler Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (requiresAdmin && !ElevationHelper.IsElevated())
+                {
+                    var restartRes = MessageBox.Show(
+                        "Settings saved! However, because a scheduled job uses Backup Mode & NTFS Permissions, updating the Windows scheduled task requires Administrator privileges.\n\n" +
+                        "Restart FopherSync as Administrator now to sync the scheduled task?",
+                        "Task Scheduler Elevation Required",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+
+                    if (restartRes == MessageBoxResult.Yes)
+                    {
+                        RestartAsAdminAndExit();
+                        return;
+                    }
+                }
+                else
+                {
+                    MessageBox.Show(
+                        $"Settings saved, but the scheduled task could NOT be registered in Windows Task Scheduler.\n\n" +
+                        $"Error: {_schedulerService.LastError}\n\n" +
+                        "Try running FopherSync as Administrator once to create the task.",
+                        "Task Scheduler Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
                 return;
             }
         }
@@ -1184,21 +1291,8 @@ public partial class MainWindow : Window
 
     private async void OnTestNtfyClick(object sender, RoutedEventArgs e)
     {
-        var topic = EdtNtfyTopic.Text.Trim();
-        if (string.IsNullOrWhiteSpace(topic))
-        {
-            var result = MessageBox.Show(
-                "Please enter an ntfy Topic name before sending a test notification.\n\nWould you like to open the setup guide to see how to pick a topic and connect your phone?",
-                "ntfy Topic Required",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-
-            if (result == MessageBoxResult.Yes)
-            {
-                OnNtfyHelpClick(sender, e);
-            }
-            return;
-        }
+        var topic = string.IsNullOrWhiteSpace(EdtNtfyTopic.Text) ? "FopherSync" : EdtNtfyTopic.Text.Trim();
+        EdtNtfyTopic.Text = topic;
 
         var serverUrl = string.IsNullOrWhiteSpace(EdtNtfyServerUrl.Text) ? "https://ntfy.sh" : EdtNtfyServerUrl.Text.Trim();
         var token = GetNtfyTokenFromUi();
@@ -1543,6 +1637,7 @@ public partial class MainWindow : Window
     {
         var scheduledJobs = _jobs.Where(j => j.IsScheduled).ToList();
         if (scheduledJobs.Count == 0) scheduledJobs = _jobs;
+        if (!EnsureElevatedForJobs(scheduledJobs)) return;
 
         if (_settings.RemoteServer.WakeOnLanEnabled && !string.IsNullOrWhiteSpace(_settings.RemoteServer.ServerMacAddress))
         {

@@ -37,6 +37,15 @@ public static class RoboCopyArgsBuilder
                 break;
         }
 
+        // Backup Mode & NTFS Permissions:
+        // /B: Backup mode (uses SeBackupPrivilege to read ACL-locked files without weakening source ACLs)
+        // /COPY:DATS: Copy Data, Attributes, Timestamps, and NTFS Security (DACLs) without Owner (/O fails across workgroups)
+        // /SECFIX: Also update NTFS ACLs on previously copied/skipped destination files
+        if (job.PreserveSecurityPermissions)
+        {
+            sb.Append("/B /COPY:DATS /SECFIX ");
+        }
+
         // Retry flags (prevent hanging forever on open files)
         var retryCount = Math.Max(0, Math.Min(job.RetryCount, 10));
         var waitSeconds = Math.Max(0, Math.Min(job.RetryWaitSeconds, 60));

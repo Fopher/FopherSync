@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using FopherSync.Core.Models;
 using FopherSync.Core.Safety;
+using FopherSync.Core.Security;
 
 namespace FopherSync.Core.Engine;
 
@@ -44,6 +45,18 @@ public class RoboCopyRunner
             record.ExitSummary = $"Safety Rail Blocked Execution: [{ex.RuleName}] {ex.Message}";
             record.ErrorDetails = ex.Message;
             OnOutputLine?.Invoke($"[SAFETY RAIL VIOLATION] {ex.Message}");
+            return record;
+        }
+
+        // 1b. Elevation check for Backup Mode & NTFS Permissions (/B requires SeBackupPrivilege even with /L)
+        if (job.PreserveSecurityPermissions && !ElevationHelper.IsElevated())
+        {
+            record.EndTime = DateTime.UtcNow;
+            record.DurationSeconds = (record.EndTime - record.StartTime).TotalSeconds;
+            record.Status = JobStatus.Failed;
+            record.ExitSummary = "Administrator privileges required for Backup Mode & NTFS Permissions.";
+            record.ErrorDetails = "This job has 'Backup Mode & Preserve NTFS Permissions' enabled (/B /COPY:DATS /SECFIX), which requires running FopherSync as Administrator (or registering the scheduled task with highest privileges).";
+            OnOutputLine?.Invoke($"[ELEVATION REQUIRED] {record.ErrorDetails}");
             return record;
         }
 

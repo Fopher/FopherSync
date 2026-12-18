@@ -334,10 +334,10 @@ function Show-Page($pageIndex) {
         $btnNext.Enabled = $true
         # Populate summary
         $txtReadySummary.Text = "Destination location:`r`n   $($txtInstallDir.Text)`r`n`r`nShortcuts:`r`n   " + `
-            $(if ($chkDesktop.Checked) { "• Desktop shortcut`r`n   " } else { "" }) + `
-            "• Start Menu shortcut`r`n   " + `
-            $(if ($chkStartup.Checked) { "• Windows Startup shortcut`r`n   " } else { "" }) + `
-            "`r`nIncluded Documentation:`r`n   • EULA.txt (End User License Agreement)`r`n   • LICENSE.txt (MIT License)`r`n   • Agreement.txt"
+            $(if ($chkDesktop.Checked) { "- Desktop shortcut`r`n   " } else { "" }) + `
+            "- Start Menu shortcut`r`n   " + `
+            $(if ($chkStartup.Checked) { "- Windows Startup shortcut`r`n   " } else { "" }) + `
+            "`r`nIncluded Documentation:`r`n   - EULA.txt (End User License Agreement)`r`n   - LICENSE.txt (MIT License)`r`n   - Agreement.txt"
     } elseif ($pageIndex -eq 5) {
         $btnNext.Enabled = $false
         $btnBack.Enabled = $false

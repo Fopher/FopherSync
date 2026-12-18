@@ -50,6 +50,21 @@ public partial class App : Application
             }
         }
 
+        for (int i = 0; i < e.Args.Length - 1; i++)
+        {
+            if (e.Args[i].Equals("--wait-for-pid", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(e.Args[i + 1], out int oldPid) && oldPid > 0)
+            {
+                try
+                {
+                    using var oldProc = System.Diagnostics.Process.GetProcessById(oldPid);
+                    oldProc.WaitForExit(5000);
+                }
+                catch { /* Already exited */ }
+                break;
+            }
+        }
+
         // Single-instance enforcement for GUI launches
         _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
@@ -124,6 +139,41 @@ public partial class App : Application
     private static EventWaitHandle? _bringToFrontEvent;
     private const string MutexName = "Local\\FopherSync_SingleInstance_Mutex";
     private const string EventName = "Local\\FopherSync_BringToFront_Event";
+
+    public static bool TryRestartAsAdministrator(out string? error)
+    {
+        error = null;
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                error = "Could not determine FopherSync executable path.";
+                return false;
+            }
+
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = $"--wait-for-pid {Environment.ProcessId}",
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+
+            System.Diagnostics.Process.Start(psi);
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // User cancelled the UAC prompt
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
 
     protected override void OnExit(ExitEventArgs e)
     {
