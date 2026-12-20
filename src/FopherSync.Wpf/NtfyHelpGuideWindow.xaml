@@ -53,7 +53,7 @@
                                 <TextBlock Text="  Download the free 'ntfy' app from Google Play or the Apple App Store, or simply open https://ntfy.sh in your web browser." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
 
                                 <TextBlock Text="• Step 2: Choose a Topic &amp; Subscribe" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,2" />
-                                <TextBlock Text="  In the ntfy app (or website), tap the '+' button, type your topic name (for example: FopherSync), and tap 'Subscribe'." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                <TextBlock Text="  In the ntfy app (or website), tap the '+' button, type a private topic name only you know (for example: purple-otter-42-x7), and tap 'Subscribe'." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
 
                                 <TextBlock Text="• Step 3: Enter Topic in FopherSync &amp; Test" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,2" />
                                 <TextBlock Text="  In FopherSync, enter the exact same topic name into the 'ntfy Topic' field, make sure 'Enable' is checked, and click 'Send Test Push'!" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />

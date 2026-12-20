@@ -45,6 +45,8 @@ public static class DpapiHelper
 
     /// <summary>
     /// Encrypts plain text using Windows DPAPI. Returns a string prefixed with "DPAPI:".
+    /// Fails closed: if encryption fails, throws <see cref="SecretProtectionException"/>
+    /// instead of returning the plain text, so callers can never persist a secret unencrypted.
     /// </summary>
     public static string Protect(string plainText)
     {
@@ -62,33 +64,32 @@ public static class DpapiHelper
             inBlob.pbData = inHandle.AddrOfPinnedObject();
             inBlob.cbData = plainBytes.Length;
 
-            if (CryptProtectData(ref inBlob, "FopherSyncSecret", ref emptyBlob, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref outBlob))
+            if (!CryptProtectData(ref inBlob, "FopherSyncSecret", ref emptyBlob, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref outBlob))
             {
-                try
+                var win32Error = Marshal.GetLastWin32Error();
+                throw new SecretProtectionException(
+                    $"Windows encryption (DPAPI) failed with error code {win32Error}. " +
+                    "The secret was not protected and nothing was written in plain text.");
+            }
+
+            try
+            {
+                var cipherBytes = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, cipherBytes, 0, outBlob.cbData);
+                return Prefix + Convert.ToBase64String(cipherBytes);
+            }
+            finally
+            {
+                if (outBlob.pbData != IntPtr.Zero)
                 {
-                    var cipherBytes = new byte[outBlob.cbData];
-                    Marshal.Copy(outBlob.pbData, cipherBytes, 0, outBlob.cbData);
-                    return Prefix + Convert.ToBase64String(cipherBytes);
-                }
-                finally
-                {
-                    if (outBlob.pbData != IntPtr.Zero)
-                    {
-                        LocalFree(outBlob.pbData);
-                    }
+                    LocalFree(outBlob.pbData);
                 }
             }
-        }
-        catch
-        {
-            // If encryption fails for any reason, fallback gracefully
         }
         finally
         {
             inHandle.Free();
         }
-
-        return plainText;
     }
 
     /// <summary>

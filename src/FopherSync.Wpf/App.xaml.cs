@@ -9,6 +9,12 @@ namespace FopherSync.Wpf;
 
 public partial class App : Application
 {
+    /// <summary>
+    /// Config-load warnings captured at startup (e.g. a corrupt settings.json was quarantined
+    /// before MainWindow's own ConfigService could see the file). MainWindow surfaces them once.
+    /// </summary>
+    internal static List<string> StartupConfigWarnings = new();
+
     private async void OnAppStartup(object sender, StartupEventArgs e)
     {
         this.DispatcherUnhandledException += (s, args) =>
@@ -25,6 +31,10 @@ public partial class App : Application
 
         var configService = new ConfigService();
         var settings = configService.LoadSettings();
+
+        // Capture config-load warnings (e.g. corrupt-file quarantine) for headless logging
+        // and for MainWindow's one-time warning dialog (GUI path).
+        StartupConfigWarnings = configService.LoadWarnings.ToList();
 
         // Initialize user's theme mode (Dark, Light, or System)
         ThemeManager.Initialize(settings.ThemeMode);
@@ -193,6 +203,11 @@ public partial class App : Application
     private static async Task RunHeadlessJobAsync(ConfigService configService, AppSettings settings, string jobId)
     {
         var jobs = configService.LoadJobs();
+
+        // Surface any config-load warnings (e.g. corrupt-file quarantine) in the run log.
+        foreach (var warning in configService.LoadWarnings)
+            AppendScheduledRunLog($"[CONFIG WARNING] {warning}");
+
         var job = jobs.FirstOrDefault(j => j.Id.Equals(jobId, StringComparison.OrdinalIgnoreCase));
         if (job == null) return;
 
@@ -242,6 +257,22 @@ public partial class App : Application
     private static extern int NtQueryInformationProcess(
         IntPtr processHandle, int processInformationClass,
         ref ProcessBasicInformation processInformation, int processInformationLength, out int returnLength);
+
+    /// <summary>
+    /// Appends a timestamped line to the headless scheduled-run log. Best effort:
+    /// logging failures must never affect the run itself.
+    /// </summary>
+    private static void AppendScheduledRunLog(string message)
+    {
+        try
+        {
+            var logPath = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "FopherSync", "scheduled_run.log");
+            System.IO.File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
+        }
+        catch { }
+    }
 
     /// <summary>
     /// Writes diagnostics describing how/why this scheduled run was launched
@@ -298,6 +329,10 @@ public partial class App : Application
 
         var allJobs = configService.LoadJobs();
         Log($"Total jobs loaded: {allJobs.Count}");
+
+        // Surface any config-load warnings (e.g. corrupt-file quarantine) in the run log.
+        foreach (var warning in configService.LoadWarnings)
+            Log($"[CONFIG WARNING] {warning}");
 
         // Prefer jobs explicitly marked for the schedule; fall back to ALL jobs
         var jobsToRun = allJobs.Where(j => j.IsScheduled).ToList();

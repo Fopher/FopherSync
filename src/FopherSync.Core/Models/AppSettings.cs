@@ -53,7 +53,7 @@ public class NotificationSettings
     // ntfy (Primary Push to Phone & Self-Hosted)
     public bool NtfyEnabled { get; set; } = false;
     public string NtfyServerUrl { get; set; } = "https://ntfy.sh";
-    public string NtfyTopic { get; set; } = "FopherSync"; // Default topic
+    public string NtfyTopic { get; set; } = ""; // No default: the user picks a private, unguessable topic (public topics are world-readable)
     public string NtfyToken { get; set; } = ""; // Optional Bearer token for self-hosted or private topics (e.g. tk_...)
 
     // Discord Webhook (Secondary Push)

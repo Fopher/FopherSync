@@ -850,7 +850,7 @@
                                     </Grid>
 
                                     <!-- Topic Name & Actions -->
-                                    <TextBlock Text="ntfy Topic (Default: FopherSync)" Margin="0,0,0,4" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="ntfy Topic (pick a private, unguessable name)" Margin="0,0,0,4" Foreground="{DynamicResource TextPrimaryBrush}" />
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -859,7 +859,7 @@
                                             <ColumnDefinition Width="10" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="EdtNtfyTopic" Grid.Column="0" />
+                                        <TextBox x:Name="EdtNtfyTopic" Grid.Column="0" ToolTip="Topics on the public ntfy.sh server are world-readable. Use a random name only you know." />
                                         <Button Grid.Column="2" Click="OnNtfyHelpClick" Style="{StaticResource SecondaryButtonStyle}" ToolTip="How to set up phone alerts with ntfy or your self-hosted server">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="❓" Foreground="{DynamicResource DangerRedBrush}" FontWeight="Bold" Margin="0,0,5,0" VerticalAlignment="Center" />

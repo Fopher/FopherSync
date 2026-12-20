@@ -46,7 +46,11 @@ public partial class MainWindow : Window
 
         InitializeAppIcon();
         LoadInitialData();
-        Loaded += (s, e) => UpdateWindowStateVisuals();
+        Loaded += (s, e) =>
+        {
+            UpdateWindowStateVisuals();
+            ShowConfigLoadWarnings();
+        };
     }
 
     private void LoadInitialData()
@@ -70,6 +74,33 @@ public partial class MainWindow : Window
                     DotSchedulerStatus.Fill = amber;
             }
         }
+    }
+
+    private bool _configWarningsShown = false;
+
+    /// <summary>
+    /// Surfaces config-load warnings (e.g. a corrupt jobs.json/settings.json was quarantined)
+    /// once, after the window is shown. Merges warnings captured by App's earlier LoadSettings
+    /// call with this window's own ConfigService warnings.
+    /// </summary>
+    private void ShowConfigLoadWarnings()
+    {
+        if (_configWarningsShown) return;
+        _configWarningsShown = true;
+
+        var warnings = new List<string>();
+        warnings.AddRange(App.StartupConfigWarnings);
+        warnings.AddRange(_configService.DrainLoadWarnings());
+        if (warnings.Count == 0) return;
+
+        MessageBox.Show(
+            "FopherSync could not load part of your configuration:\n\n" +
+            string.Join("\n\n", warnings) +
+            "\n\nNothing was overwritten. Recover the quarantined file if you need it, " +
+            "or start fresh and save your settings again.",
+            "Configuration Warning",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
     }
 
     private void RefreshDashboard()
@@ -990,7 +1021,7 @@ public partial class MainWindow : Window
         var n = _settings.Notifications;
         ChkNtfyEnabled.IsChecked = n.NtfyEnabled;
         EdtNtfyServerUrl.Text = string.IsNullOrWhiteSpace(n.NtfyServerUrl) ? "https://ntfy.sh" : n.NtfyServerUrl;
-        EdtNtfyTopic.Text = string.IsNullOrWhiteSpace(n.NtfyTopic) ? "FopherSync" : n.NtfyTopic;
+        EdtNtfyTopic.Text = n.NtfyTopic ?? string.Empty;
         EdtNtfyTokenPass.Password = n.NtfyToken ?? "";
         EdtNtfyTokenText.Text = n.NtfyToken ?? "";
         EdtNtfyTokenPass.Visibility = Visibility.Visible;
@@ -1177,7 +1208,7 @@ public partial class MainWindow : Window
         var n = _settings.Notifications;
         n.NtfyEnabled = ChkNtfyEnabled.IsChecked == true;
         n.NtfyServerUrl = string.IsNullOrWhiteSpace(EdtNtfyServerUrl.Text) ? "https://ntfy.sh" : EdtNtfyServerUrl.Text.Trim();
-        n.NtfyTopic = string.IsNullOrWhiteSpace(EdtNtfyTopic.Text) ? "FopherSync" : EdtNtfyTopic.Text.Trim();
+        n.NtfyTopic = EdtNtfyTopic.Text.Trim();
         n.NtfyToken = GetNtfyTokenFromUi();
 
         n.DiscordEnabled = ChkDiscordEnabled.IsChecked == true;
@@ -1202,7 +1233,20 @@ public partial class MainWindow : Window
         else if (ThemeSystemRadio?.IsChecked == true) themeMode = "System";
         _settings.ThemeMode = themeMode;
 
-        _configService.SaveSettings(_settings);
+        try
+        {
+            _configService.SaveSettings(_settings);
+        }
+        catch (SecretProtectionException ex)
+        {
+            MessageBox.Show(
+                "Settings could not be saved: Windows encryption failed.\n\n" + ex.Message +
+                "\n\nNothing was written and no secret was saved in plain text. Please retry once the encryption issue is resolved.",
+                "Save Failed",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return;
+        }
 
         // Sync Windows Task Scheduler master task
         var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
@@ -1291,7 +1335,20 @@ public partial class MainWindow : Window
 
     private async void OnTestNtfyClick(object sender, RoutedEventArgs e)
     {
-        var topic = string.IsNullOrWhiteSpace(EdtNtfyTopic.Text) ? "FopherSync" : EdtNtfyTopic.Text.Trim();
+        var topic = EdtNtfyTopic.Text.Trim();
+        if (string.IsNullOrEmpty(topic))
+        {
+            var openGuide = MessageBox.Show(
+                "Enter an ntfy topic first. Choose a name only you know: topics on the public ntfy.sh server are world-readable, so never reuse a password or a personal name. The setup guide shows how to pick a private topic.",
+                "ntfy Topic Required",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (openGuide == MessageBoxResult.Yes)
+            {
+                OnNtfyHelpClick(sender, e);
+            }
+            return;
+        }
         EdtNtfyTopic.Text = topic;
 
         var serverUrl = string.IsNullOrWhiteSpace(EdtNtfyServerUrl.Text) ? "https://ntfy.sh" : EdtNtfyServerUrl.Text.Trim();
@@ -1472,7 +1529,20 @@ public partial class MainWindow : Window
                 _settings.RemoteServer.ServerHostName = host;
                 _settings.RemoteServer.ServerUsername = user;
                 _settings.RemoteServer.ServerPassword = pass;
-                _configService.SaveSettings(_settings);
+                try
+                {
+                    _configService.SaveSettings(_settings);
+                }
+                catch (SecretProtectionException ex)
+                {
+                    MessageBox.Show(
+                        $"Pairing with '{host}' succeeded, but the credentials could not be saved: Windows encryption failed.\n\n" +
+                        ex.Message +
+                        "\n\nNothing was written in plain text. Re-enter the credentials once the encryption issue is resolved.",
+                        "Credentials Not Saved",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
 
                 MessageBox.Show(
                     $"Successfully paired with '{host}'!\n\n{msg}\n\nRemote sleep commands are now authorized.",
