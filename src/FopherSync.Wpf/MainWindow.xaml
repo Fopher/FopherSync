@@ -534,7 +534,6 @@
 
                                     <!-- Power & Wake Controls -->
                                     <CheckBox x:Name="ChkGlobalWakeToRun" Content="⏰ Wake computer from sleep to run backup at scheduled time" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                                    <CheckBox x:Name="ChkGlobalCatchupIfMissed" Content="🔄 Catch up missed backup immediately upon wake-up (if PC was asleep/off)" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
                                     <CheckBox x:Name="ChkGlobalSleepAfterComplete" Content="💤 Put computer to sleep when all jobs complete (with 60-second cancel countdown)" IsChecked="False" Checked="OnGlobalSleepAfterCompleteChanged" Unchecked="OnGlobalSleepAfterCompleteChanged" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
 
                                     <!-- Sub-Option: Prevent Sleep Between Certain Hours -->

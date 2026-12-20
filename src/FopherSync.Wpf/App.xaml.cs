@@ -217,6 +217,14 @@ public partial class App : Application
         // Run RoboCopy job
         var record = await runner.RunJobAsync(job, logDir, false, default, settings.DefaultArchiveRetentionCount);
 
+        // H5: another run of this job is already in progress; skip without touching
+        // job metadata, history, or notifications.
+        if (record.WasSkipped)
+        {
+            AppendScheduledRunLog($"[SKIP] Job '{job.Name}': {record.ExitSummary}");
+            return;
+        }
+
         // Update Job metadata
         job.LastRunAt = record.EndTime;
         job.LastRunStatus = record.Status;
@@ -373,6 +381,14 @@ public partial class App : Application
         {
             Log($"Starting job: '{job.Name}' ({job.Id})");
             var record = await runner.RunJobAsync(job, logDir, false, default, settings.DefaultArchiveRetentionCount);
+
+            // H5: another run of this job is already in progress; skip this job without
+            // touching totals, metadata, history, or notifications, and continue the loop.
+            if (record.WasSkipped)
+            {
+                Log($"[SKIP] '{job.Name}': {record.ExitSummary}");
+                continue;
+            }
 
             totalCopied += record.FilesCopied;
             totalErrors += record.ErrorCount;

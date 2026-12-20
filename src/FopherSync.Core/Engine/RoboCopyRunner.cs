@@ -17,6 +17,51 @@ public class RoboCopyRunner
         CancellationToken cancellationToken = default,
         int defaultRetention = 5)
     {
+        // H5: per-job run lock (named mutex + sidecar). A second concurrent caller
+        // (e.g. a manual GUI run while the scheduled run is active, or a duplicated
+        // task) skips with a log instead of fighting over the same source/destination.
+        var runLock = JobRunLock.TryAcquire(job.Id);
+        if (runLock == null)
+        {
+            var skipped = BuildSkippedRecord(job, isDryRun);
+            OnOutputLine?.Invoke($"[SKIP] {skipped.ExitSummary}");
+            return skipped;
+        }
+
+        try
+        {
+            return await RunJobInternalAsync(job, logDirectory, isDryRun, cancellationToken, defaultRetention);
+        }
+        finally
+        {
+            runLock.Dispose();
+        }
+    }
+
+    private static JobRunRecord BuildSkippedRecord(BackupJob job, bool isDryRun)
+    {
+        var now = DateTime.UtcNow;
+        return new JobRunRecord
+        {
+            JobId = job.Id,
+            JobName = job.Name,
+            StartTime = now,
+            EndTime = now,
+            DurationSeconds = 0,
+            WasDryRun = isDryRun,
+            WasSkipped = true,
+            Status = JobStatus.Idle,
+            ExitSummary = "Skipped: another run of this job is already in progress. Two backups of the same source and destination would fight over files, so this run was skipped."
+        };
+    }
+
+    private async Task<JobRunRecord> RunJobInternalAsync(
+        BackupJob job,
+        string logDirectory,
+        bool isDryRun,
+        CancellationToken cancellationToken,
+        int defaultRetention)
+    {
         var record = new JobRunRecord
         {
             JobId = job.Id,

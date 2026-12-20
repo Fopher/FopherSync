@@ -50,6 +50,7 @@ public partial class MainWindow : Window
         {
             UpdateWindowStateVisuals();
             ShowConfigLoadWarnings();
+            ShowSchedulerWarnings();
         };
     }
 
@@ -99,6 +100,25 @@ public partial class MainWindow : Window
             "\n\nNothing was overwritten. Recover the quarantined file if you need it, " +
             "or start fresh and save your settings again.",
             "Configuration Warning",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// H4(i): surfaces non-fatal scheduler warnings collected during the startup sync
+    /// (e.g. advanced task settings not applied, duplicate task not removable).
+    /// One-shot on Loaded, alongside the config warnings.
+    /// </summary>
+    private void ShowSchedulerWarnings()
+    {
+        var warnings = _schedulerService.DrainWarnings();
+        if (warnings.Count == 0) return;
+
+        MessageBox.Show(
+            "The master scheduled task was synced, but some parts could not be fully applied:\n\n" +
+            string.Join("\n\n", warnings) +
+            "\n\nThe task will still run at its scheduled time.",
+            "Scheduler Warning",
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
     }
@@ -371,6 +391,17 @@ public partial class MainWindow : Window
             TxtHistorySubtitle.Text = "Live console output and persistent historical run audit.";
             PrgRunningStatus.Visibility = Visibility.Collapsed;
             BtnCancelJob.Visibility = Visibility.Collapsed;
+        }
+
+        // H5: another run of this job was already in progress; nothing ran, so no
+        // metadata update, history record, notification, or sleep dialog.
+        if (record.WasSkipped)
+        {
+            AppendConsoleLine($"========== Run Skipped: {record.ExitSummary} ==========");
+            RefreshDashboard();
+            _ = LoadHistoryRunsAsync();
+            MessageBox.Show(record.ExitSummary, "Job Already Running", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
         }
 
         AppendConsoleLine($"========== Job Finished with Status: {record.Status} (Duration: {record.DurationSeconds:F1}s) ==========\n");
@@ -971,7 +1002,6 @@ public partial class MainWindow : Window
         UpdateSchedPreview();
 
         ChkGlobalWakeToRun.IsChecked = _settings.WakeToRun;
-        ChkGlobalCatchupIfMissed.IsChecked = _settings.CatchupIfMissed;
         ChkGlobalSleepAfterComplete.IsChecked = _settings.SleepAfterComplete;
 
         if (PanelSleepOptions != null)
@@ -1173,7 +1203,6 @@ public partial class MainWindow : Window
         if (isPm) h24 += 12;
         _settings.ScheduledTime = new TimeSpan(h24, minute, 0);
         _settings.WakeToRun = ChkGlobalWakeToRun.IsChecked == true;
-        _settings.CatchupIfMissed = ChkGlobalCatchupIfMissed.IsChecked == true;
         _settings.SleepAfterComplete = ChkGlobalSleepAfterComplete.IsChecked == true;
         _settings.PreventSleepBetweenHours = ChkPreventSleepBetweenHours.IsChecked == true;
 
@@ -1287,6 +1316,19 @@ public partial class MainWindow : Window
         RefreshDashboard();
         _ = LoadHistoryRunsAsync();
         MessageBox.Show("Settings saved and master schedule synced with Windows Task Scheduler!", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
+
+        // H4(i): surface non-fatal scheduler warnings from the sync just performed.
+        var schedulerWarnings = _schedulerService.DrainWarnings();
+        if (schedulerWarnings.Count > 0)
+        {
+            MessageBox.Show(
+                "The scheduled task was updated, but some parts could not be fully applied:\n\n" +
+                string.Join("\n\n", schedulerWarnings) +
+                "\n\nThe task will still run at its scheduled time.",
+                "Scheduler Warning",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     private void OnResetNtfyServerUrlClick(object sender, RoutedEventArgs e)

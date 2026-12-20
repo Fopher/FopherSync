@@ -19,6 +19,14 @@ public class JobRunRecord
     public long ErrorCount { get; set; }
 
     public bool WasDryRun { get; set; }
+
+    /// <summary>
+    /// True when the run was skipped because another run of the same job was already
+    /// in progress (H5 per-job run lock). Skipped records are never persisted to the
+    /// history database and never trigger notifications.
+    /// </summary>
+    public bool WasSkipped { get; set; }
+
     public string LogFilePath { get; set; } = string.Empty;
     public string ErrorDetails { get; set; } = string.Empty;
 

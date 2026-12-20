@@ -16,6 +16,23 @@ public class TaskSchedulerService
     public string? LastError { get; private set; }
     public string? LastOutput { get; private set; }
 
+    private readonly List<string> _warnings = new();
+
+    /// <summary>
+    /// H4(i): non-fatal issues from the last sync (advanced settings not applied,
+    /// duplicate task not removable, ...). The UI must surface these; they are never
+    /// Debug.WriteLine-only.
+    /// </summary>
+    public IReadOnlyList<string> Warnings => _warnings;
+
+    /// <summary>Returns the accumulated warnings and clears the list (for one-time display).</summary>
+    public IReadOnlyList<string> DrainWarnings()
+    {
+        var copy = _warnings.ToList();
+        _warnings.Clear();
+        return copy;
+    }
+
     /// <summary>
     /// Creates or updates the master daily scheduled task using schtasks.exe.
     /// The task is named "FopherSync" in the root of Task Scheduler.
@@ -24,7 +41,20 @@ public class TaskSchedulerService
     {
         LastError = null;
         LastOutput = null;
+        _warnings.Clear();
 
+        var success = SyncMasterScheduleCore(settings, executablePath, requireHighestPrivileges);
+
+        // M4(b): on every successful sync, scan for leftover duplicate FopherSync* tasks
+        // and consolidate them (heals forks the old fallback could have created).
+        if (success)
+            ConsolidateDuplicateTasks();
+
+        return success;
+    }
+
+    private bool SyncMasterScheduleCore(AppSettings settings, string executablePath, bool requireHighestPrivileges)
+    {
         try
         {
             // Clean up any legacy task if it still exists
@@ -41,13 +71,6 @@ public class TaskSchedulerService
             // Convert scheduled time in user's chosen timezone to local machine time for Windows Task Scheduler
             var localTriggerTime = TimeZoneHelper.GetLocalScheduledTime(settings.TimeZoneId, settings.ScheduledTime);
             var triggerTime = $"{localTriggerTime.Hours:D2}:{localTriggerTime.Minutes:D2}";
-
-            // schtasks /Create with /F to force overwrite if exists
-            // /SC DAILY = run every day
-            // /TN "FopherSync" = task name in root
-            // /TR = the command to run (inner quotes around exe path for spaces)
-            // /ST = start time
-            // /RL HIGHEST = run with highest privileges
 
             // Build /TR value: \"C:\path\to\FopherSync.exe\" --run-all-scheduled
             var trInner = "\\\"" + executablePath + "\\\" --run-all-scheduled";
@@ -68,9 +91,18 @@ public class TaskSchedulerService
                 }
             }
 
-            var rlFlag = (requireHighestPrivileges && isElevated) ? " /RL HIGHEST" : "";
+            // H4(ii): when the task already exists, update it via XML round-trip merge
+            // (/Query /XML -> merge -> /Create /XML) instead of a blind /Create /F, so rich
+            // definitions survive (the registrar .bat's -RunLevel Highest, manual tweaks).
+            var (xmlExit, xmlOutput, _) = RunSchtasks($"/Query /TN \"{TaskName}\" /XML", System.Text.Encoding.Unicode);
+            if (xmlExit == 0 && !string.IsNullOrWhiteSpace(xmlOutput))
+            {
+                return UpdateExistingTask(xmlOutput, triggerTime, executablePath, requireHighestPrivileges, settings);
+            }
 
-            // Try standard creation first (without /RL HIGHEST so standard users don't get 'Access is denied')
+            // Task does not exist: fresh creation (nothing to preserve), then advanced settings.
+            // /SC DAILY = run every day; /TN = root task name; /RL HIGHEST = highest privileges.
+            var rlFlag = (requireHighestPrivileges && isElevated) ? " /RL HIGHEST" : "";
             var args = "/Create /F" +
                        " /TN \"" + TaskName + "\"" +
                        " /SC DAILY" +
@@ -82,23 +114,15 @@ public class TaskSchedulerService
 
             if (exitCode != 0)
             {
-                // Fallback attempt: if 'FopherSync' has an existing orphaned/locked registry key, try 'FopherSync Backup'
-                var fallbackArgs = "/Create /F /TN \"FopherSync Backup\" /SC DAILY /ST " + triggerTime + " /TR \"" + trInner + "\"" + rlFlag;
-                var (fbExitCode, fbOutput, fbError) = RunSchtasks(fallbackArgs);
-                if (fbExitCode == 0)
-                {
-                    LastOutput = fbOutput;
-                    ApplyAdvancedSettings(settings, "FopherSync Backup");
-                    return true;
-                }
-
+                // M4(a): never fork a parallel "FopherSync Backup" task. Fail loudly; the UI
+                // surfaces LastError so the user can act (e.g. restart as Administrator).
                 LastError = $"schtasks /Create failed (exit {exitCode}):\n{error}\n{output}";
                 return false;
             }
 
             LastOutput = output;
 
-            // Apply wake-to-run and run-if-missed settings
+            // Apply wake-to-run and run-if-missed settings (failures surfaced via Warnings)
             ApplyAdvancedSettings(settings, TaskName);
 
             return true;
@@ -109,6 +133,97 @@ public class TaskSchedulerService
             Debug.WriteLine($"Failed to sync master scheduled task: {ex}");
             return false;
         }
+    }
+
+    private bool UpdateExistingTask(string existingXml, string triggerTime, string executablePath, bool requireHighestPrivileges, AppSettings settings)
+    {
+        string mergedXml;
+        try
+        {
+            mergedXml = TaskXmlMerger.Merge(existingXml, triggerTime, executablePath, requireHighestPrivileges, settings.WakeToRun);
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Could not merge settings into the existing scheduled task definition: {ex.Message}\nThe task was left untouched, and no fallback task was created.";
+            return false;
+        }
+
+        var tempFile = Path.Combine(Path.GetTempPath(), $"FopherSync-task-{Guid.NewGuid():N}.xml");
+        try
+        {
+            // schtasks' native task-XML encoding is UTF-16LE with BOM (matches /Query /XML output).
+            File.WriteAllText(tempFile, mergedXml, new System.Text.UnicodeEncoding(false, true));
+
+            var (exitCode, output, error) = RunSchtasks($"/Create /TN \"{TaskName}\" /XML \"{tempFile}\" /F");
+            if (exitCode != 0)
+            {
+                // M4(a): fail loudly — never fork a parallel task. A common cause is a
+                // non-elevated app updating an elevated task (access denied).
+                LastError = $"schtasks /Create /XML failed (exit {exitCode}):\n{error}\n{output}\n\nThe existing task was left untouched and no fallback task was created. If this task was registered with 'Run with highest privileges', restart FopherSync as Administrator to update it.";
+                return false;
+            }
+
+            LastOutput = output;
+            // Settings were already applied through the merged XML; no separate ApplyAdvancedSettings needed.
+            return true;
+        }
+        finally
+        {
+            try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// M4(b): scans Task Scheduler for leftover duplicate FopherSync* tasks and removes
+    /// everything but the canonical root task. Heals forks the old fallback could have created.
+    /// </summary>
+    private void ConsolidateDuplicateTasks()
+    {
+        try
+        {
+            var (exitCode, output, error) = RunSchtasks("/Query /FO CSV /NH");
+            if (exitCode != 0)
+            {
+                _warnings.Add($"Duplicate task scan skipped (schtasks query failed): {error}");
+                return;
+            }
+
+            foreach (var name in IdentifyDuplicateFopherSyncTasks(output))
+            {
+                var (delExit, _, delError) = RunSchtasks($"/Delete /TN \"{name}\" /F");
+                if (delExit == 0)
+                    _warnings.Add($"Removed duplicate scheduled task '{name}' (consolidated into '{TaskName}').");
+                else
+                    _warnings.Add($"Could not remove duplicate scheduled task '{name}': {delError}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _warnings.Add($"Duplicate task scan failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Pure CSV classifier: returns task names that are duplicates of the canonical
+    /// "FopherSync" root task (e.g. "FopherSync Backup"). CSV rows look like
+    /// "TaskName","Next Run Time","Status"; root tasks carry no folder prefix.
+    /// </summary>
+    public static List<string> IdentifyDuplicateFopherSyncTasks(string csvOutput)
+    {
+        var duplicates = new List<string>();
+        foreach (var line in csvOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split(',');
+            if (parts.Length == 0) continue;
+
+            var name = parts[0].Trim('"', '\\', ' ');
+            if (name.StartsWith("FopherSync", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals(TaskName, StringComparison.OrdinalIgnoreCase))
+            {
+                duplicates.Add(name);
+            }
+        }
+        return duplicates;
     }
 
     /// <summary>
@@ -141,6 +256,7 @@ public class TaskSchedulerService
 
     /// <summary>
     /// Apply WakeToRun and StartWhenAvailable via PowerShell (schtasks.exe doesn't expose these flags directly).
+    /// H4(i): failures are recorded in Warnings (surfaced by the UI), never Debug.WriteLine-only.
     /// </summary>
     private void ApplyAdvancedSettings(AppSettings settings, string taskName = TaskName)
     {
@@ -150,7 +266,10 @@ public class TaskSchedulerService
             var psScript =
                 $"$t = Get-ScheduledTask -TaskName '{taskName}' -ErrorAction Stop; " +
                 $"$t.Settings.WakeToRun = ${(settings.WakeToRun ? "true" : "false")}; " +
-                $"$t.Settings.StartWhenAvailable = ${(settings.CatchupIfMissed ? "true" : "false")}; " +
+                // AGENTS.md invariant: StartWhenAvailable is ALWAYS true (run ASAP when the
+                // scheduled time was missed). The old CatchupIfMissed setting could turn it
+                // off; it is clamped here (the setting itself is removed with L2 at M9).
+                $"$t.Settings.StartWhenAvailable = $true; " +
                 $"$t.Settings.DisallowStartIfOnBatteries = $false; " +
                 $"$t.Settings.StopIfGoingOnBatteries = $false; " +
                 $"$t.Settings.ExecutionTimeLimit = [System.Xml.XmlConvert]::ToString([TimeSpan]::FromHours(12)); " +
@@ -172,14 +291,14 @@ public class TaskSchedulerService
             if (proc != null && proc.ExitCode != 0)
             {
                 var err = proc.StandardError.ReadToEnd();
-                Debug.WriteLine($"PowerShell advanced settings warning: {err}");
-                // Non-fatal: the task still exists and will fire, just without wake/catchup
+                // H4(i): surfaced to the caller (UI) instead of Debug.WriteLine only.
+                // Non-fatal: the task still exists and will fire, just without wake/catch-up.
+                _warnings.Add($"Advanced task settings (wake-to-run, catch-up, battery, time limit) could not be applied to '{taskName}': {err.Trim()}");
             }
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Failed to apply advanced task settings: {ex.Message}");
-            // Non-fatal
+            _warnings.Add($"Advanced task settings for '{taskName}' could not be applied: {ex.Message}");
         }
     }
 
@@ -203,7 +322,12 @@ public class TaskSchedulerService
     /// <summary>
     /// Runs schtasks.exe with the given arguments and returns (exitCode, stdout, stderr).
     /// </summary>
-    private static (int exitCode, string output, string error) RunSchtasks(string arguments)
+    /// <param name="arguments">schtasks arguments.</param>
+    /// <param name="outputEncoding">
+    /// Optional stdout encoding. `/Query /XML` emits UTF-16LE; pass System.Text.Encoding.Unicode
+    /// for those calls so the XML text is not mangled by the default console code page.
+    /// </param>
+    private static (int exitCode, string output, string error) RunSchtasks(string arguments, System.Text.Encoding? outputEncoding = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -214,6 +338,9 @@ public class TaskSchedulerService
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        if (outputEncoding != null)
+            psi.StandardOutputEncoding = outputEncoding;
 
         using var process = Process.Start(psi);
         if (process == null)
