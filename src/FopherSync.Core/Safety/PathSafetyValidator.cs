@@ -110,6 +110,11 @@ public static class PathSafetyValidator
         // Allow UNC paths or local rooted paths
         if (trimmed.StartsWith(@"\\"))
             return trimmed;
+        // A bare drive letter ("C:") is drive-relative: Path.GetFullPath would resolve it to
+        // the current directory on that drive, silently rewriting a drive root like "C:\" and
+        // defeating the root-drive guard. Return the root explicitly so IsDriveRoot sees it.
+        if (trimmed.Length == 2 && trimmed[1] == ':')
+            return trimmed + Path.DirectorySeparatorChar;
         return Path.GetFullPath(trimmed);
     }
 
