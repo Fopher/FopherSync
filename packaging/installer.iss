@@ -93,8 +93,11 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; Gracefully or forcibly terminate any running FopherSync processes before file deletion
-Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "KillApp"
+; Force-terminate any running FopherSync process INCLUDING its child tree (/T):
+; without /T a live robocopy backup child survives the kill and keeps writing
+; while files are deleted (M8, finding M7a). Job-level refusal happens earlier
+; (InitializeUninstall), so this kill only ever sees an idle app.
+Filename: "taskkill.exe"; Parameters: "/F /T /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "KillApp"
 ; Delete all FopherSync scheduled tasks from Windows Task Scheduler
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""FopherSync"" /F"; Flags: runhidden; RunOnceId: "DelTask1"
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""FopherSync Backup"" /F"; Flags: runhidden; RunOnceId: "DelTask2"
@@ -120,6 +123,64 @@ Type: filesandordirs; Name: "{commonprograms}\{#MyAppName}"
 procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1, dwItem2: Integer);
   external 'SHChangeNotify@shell32.dll stdcall';
 
+// M8 (finding M7a): backup-job detection shared by the install and uninstall
+// guards. The child PowerShell probe exits 1 when a backup is active, 0 when
+// clear. It checks (1) any running robocopy.exe - machine-wide, so it also
+// catches orphans left by pre-M8 kills - and (2) any H5 job sidecar in
+// %LOCALAPPDATA%\FopherSync\locks whose recorded PID is still alive (a stale
+// sidecar from a killed process does not block). Fail-open: if the probe
+// itself cannot run, the guards proceed (PowerShell is present on every
+// supported Windows version). Note: under an elevated install by a DIFFERENT
+// Windows account the per-user sidecars are not visible; the machine-wide
+// robocopy check still covers a running backup.
+// Known residual (booked, @skeptic M8): a job that starts in the seconds
+// between PrepareToInstall and the Inno-internal CloseApplications force-kill
+// is not covered (that kill has no /T and no script hook). Harm is bounded -
+// the orphan writes to the backup destination, not {app} - and self-detecting:
+// the stale sidecar plus a live robocopy is caught by the NEXT guard run.
+function BackupJobRunning: Boolean;
+var
+  ResultCode: Integer;
+  PsCommand: String;
+begin
+  ResultCode := 0;
+  PsCommand := '-NoProfile -NonInteractive -Command "$busy = [bool](Get-Process robocopy -ErrorAction SilentlyContinue); if (-not $busy) { $lockDir = Join-Path $env:LOCALAPPDATA ''FopherSync\locks''; if (Test-Path $lockDir) { foreach ($f in Get-ChildItem $lockDir -Filter *.lock -ErrorAction SilentlyContinue) { try { $info = Get-Content $f.FullName -Raw | ConvertFrom-Json; if ($info.Pid -and (Get-Process -Id $info.Pid -ErrorAction SilentlyContinue)) { $busy = $true; break } } catch { } } } }; if ($busy) { exit 1 } else { exit 0 }"';
+  if Exec('powershell.exe', PsCommand, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := (ResultCode = 1)
+  else
+    Result := False;
+end;
+
+// M8 (finding M7a): refuse uninstall while a backup job is running - killing
+// a live robocopy mid-copy can leave a partial backup. Returning False here
+// exits the uninstaller before any files, scheduled tasks, or shortcuts are
+// touched.
+function InitializeUninstall: Boolean;
+begin
+  if BackupJobRunning then
+  begin
+    MsgBox('A backup job is currently running on this computer. Uninstalling now would interrupt it and may leave a partial backup.' + #13#10#13#10 +
+           'Wait for the backup to finish, then run the uninstaller again. If you started the backup in FopherSync, you can click Stop Backup instead.',
+           mbConfirmation, MB_OK);
+    Result := False;
+  end
+  else
+    Result := True;
+end;
+
+// M8 (finding M7a): refuse install while a backup job is running. This runs
+// BEFORE the CloseApplications check, so an idle FopherSync.exe is still
+// force-closed automatically; only an active backup blocks the install.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  NeedsRestart := False;
+  if BackupJobRunning then
+    Result := 'A backup job is currently running on this computer. Installing now would interrupt it and may leave a partial backup.' + #13#10#13#10 +
+              'Wait for the backup to finish, then run the installer again. If you started the backup in FopherSync, you can click Stop Backup instead.'
+  else
+    Result := '';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDataDir, LegacyDir, AppDir: String;
@@ -128,8 +189,13 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
-    // Terminate any running FopherSync instance
-    Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    // Terminate any running FopherSync instance, INCLUDING its child tree
+    // (/T - M8 finding M7a: a live robocopy child must never be orphaned by
+    // the kill). Job-level refusal happens earlier in InitializeUninstall;
+    // a job started during the confirmation dialog is not caught, but /T
+    // bounds the harm (no orphans - at worst an early-stopped partial copy
+    // of that fresh job). Booked residual, @skeptic M8.
+    Exec('taskkill.exe', '/F /T /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
     // Delete Windows Task Scheduler tasks
     Exec('schtasks.exe', '/Delete /TN "FopherSync" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

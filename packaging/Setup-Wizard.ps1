@@ -6,6 +6,25 @@ param(
     [string]$SourceDir = ""
 )
 
+# M8 (finding M7b): self-elevate before doing anything. The wizard copies into
+# Program Files and writes the HKLM registry hive, so a non-elevated run would
+# fail mid-copy. Mirrors the proven relaunch pattern in Uninstall-FopherSync.ps1.
+$wizardIsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $wizardIsAdmin) {
+    $scriptPath = $MyInvocation.MyCommand.Definition
+    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`""
+    if (-not [string]::IsNullOrWhiteSpace($SourceDir)) { $argList += " -SourceDir `"$SourceDir`"" }
+
+    try {
+        Start-Process powershell.exe -ArgumentList $argList -Verb RunAs
+        exit
+    }
+    catch {
+        Write-Error "Administrator privileges are required to install FopherSync."
+        exit 1
+    }
+}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -399,6 +418,50 @@ $btnNext.Add_Click({
     }
 
     if ($currentPage -eq 4) {
+        # M8 (finding M7b): refuse to install while FopherSync or a backup job
+        # is running. Unlike the Inno installer (CloseApplications=force) this
+        # wizard cannot close a running app, so an idle FopherSync.exe would
+        # fail the file copy mid-way; an active backup job (live sidecar PID or
+        # a robocopy child) must not be interrupted at all. Caveat: under
+        # elevation by a DIFFERENT Windows account the per-user sidecar
+        # directory is not visible; the machine-wide robocopy and FopherSync
+        # process checks still cover a running backup.
+        $busyReason = ""
+        try {
+            if (Get-Process -Name "FopherSync" -ErrorAction SilentlyContinue) {
+                $busyReason = "FopherSync is currently running."
+            }
+            elseif (Get-Process -Name "robocopy" -ErrorAction SilentlyContinue) {
+                $busyReason = "A backup job is currently running."
+            }
+            else {
+                $lockDir = Join-Path $env:LOCALAPPDATA "FopherSync\locks"
+                if (Test-Path $lockDir) {
+                    foreach ($lockFile in Get-ChildItem $lockDir -Filter *.lock -ErrorAction SilentlyContinue) {
+                        try {
+                            $lockInfo = Get-Content $lockFile.FullName -Raw | ConvertFrom-Json
+                            if ($lockInfo.Pid -and (Get-Process -Id $lockInfo.Pid -ErrorAction SilentlyContinue)) {
+                                $busyReason = "A backup job is currently running."
+                                break
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if ($busyReason -ne "") {
+            [System.Windows.Forms.MessageBox]::Show(
+                "$busyReason`r`n`r`nClose FopherSync and wait for any running backup to finish, then click Install again. Setup cannot replace files that are in use.",
+                "Installation Blocked",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            return
+        }
+
         # Transition to Installing
         Show-Page 5
         $form.Refresh()
@@ -507,7 +570,11 @@ $btnNext.Add_Click({
                 Set-ItemProperty -Path $regRoot -Name "Publisher" -Value "Fopher" -Force
                 Set-ItemProperty -Path $regRoot -Name "InstallLocation" -Value $targetDir -Force
                 Set-ItemProperty -Path $regRoot -Name "UninstallString" -Value "`"$targetDir\Uninstall.bat`"" -Force
-                Set-ItemProperty -Path $regRoot -Name "QuietUninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$targetDir\Uninstall-FopherSync.ps1`" -Silent -PurgeUserData" -Force
+                # M8 (finding L9): -PurgeUserData dropped from the quiet path -
+                # a silent uninstall must not destroy the job catalog without
+                # confirmation. Data is kept; purge remains available via the
+                # explicit GUI checkbox or the manual -PurgeUserData switch.
+                Set-ItemProperty -Path $regRoot -Name "QuietUninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$targetDir\Uninstall-FopherSync.ps1`" -Silent" -Force
                 if (Test-Path $installedIcon) { Set-ItemProperty -Path $regRoot -Name "DisplayIcon" -Value "$installedIcon" -Force }
                 Set-ItemProperty -Path $regRoot -Name "NoModify" -Value 1 -Type DWord -Force
                 Set-ItemProperty -Path $regRoot -Name "NoRepair" -Value 1 -Type DWord -Force

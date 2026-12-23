@@ -117,6 +117,8 @@ Open **Windows Settings** -> **Apps** -> **Installed apps** (or **Add or remove 
 - Prompt you whether to remove or preserve your backup job configurations, history database, and logs.
 - Remove all shortcuts (Desktop, Start Menu, Startup) and delete the installation directory completely.
 
+The uninstall is refused while a backup job is running, so an in-progress backup is never interrupted mid-copy. Wait for it to finish, then try again.
+
 #### Option B: Standalone Uninstaller / Cleanup Tool
 If you need to wipe leftovers immediately or performed an uninstallation without removing AppData:
 - Double-click `Uninstall.bat` in the project root or in `packaging\Uninstall.bat`.

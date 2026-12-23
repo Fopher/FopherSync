@@ -33,6 +33,53 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+# M8 (finding M7a): refuse the uninstall while a backup job is running -
+# killing a live robocopy mid-copy can leave a partial backup. Checks
+# (1) any running robocopy.exe (machine-wide; also catches orphans left by
+# pre-M8 kills) and (2) any H5 job sidecar in %LOCALAPPDATA%\FopherSync\locks
+# whose recorded PID is still alive (stale sidecars from killed processes do
+# not block). An idle FopherSync.exe is NOT blocked here - the terminate step
+# inside Invoke-FopherSyncUninstall handles it, and with this job guard in
+# place no backup child process can survive that kill.
+$backupBusy = $false
+try {
+    if (Get-Process -Name "robocopy" -ErrorAction SilentlyContinue) {
+        $backupBusy = $true
+    }
+    if (-not $backupBusy) {
+        $lockDir = Join-Path $env:LOCALAPPDATA "FopherSync\locks"
+        if (Test-Path $lockDir) {
+            foreach ($lockFile in Get-ChildItem $lockDir -Filter *.lock -ErrorAction SilentlyContinue) {
+                try {
+                    $lockInfo = Get-Content $lockFile.FullName -Raw | ConvertFrom-Json
+                    if ($lockInfo.Pid -and (Get-Process -Id $lockInfo.Pid -ErrorAction SilentlyContinue)) {
+                        $backupBusy = $true
+                        break
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+}
+catch { }
+
+if ($backupBusy) {
+    if ($Silent) {
+        # Quiet uninstall (e.g. from Windows settings): no UI is shown, just
+        # refuse with a non-zero exit code.
+        Write-Error "Uninstall refused: a backup job is currently running. Wait for it to finish, then run the uninstaller again."
+        exit 1
+    }
+    [System.Windows.Forms.MessageBox]::Show(
+        "A backup job is currently running on this computer. Uninstalling now would interrupt it and may leave a partial backup.`r`n`r`nWait for the backup to finish, then run the uninstaller again. If you started the backup in FopherSync, you can click Stop Backup instead.",
+        "Uninstall Blocked",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Warning
+    )
+    exit 1
+}
+
 # Determine installation directory if not explicitly provided
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     $possibleInstallDirs = @(
@@ -193,7 +240,10 @@ function Invoke-FopherSyncUninstall([bool]$removeUserData) {
                 Remove-Item -Path $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
                 $log.Add("Removed installation directory: $InstallDir")
             } catch {
-                $log.Add("Note: Could not completely delete $InstallDir: $($_.Exception.Message)")
+                # M8 adjacent fix: pre-existing ParserError - "$InstallDir:" inside the
+                # double-quoted string parses as an invalid scope/drive variable reference
+                # (PS 5.1 refuses to load the script at all). Braces delimit the name.
+                $log.Add("Note: Could not completely delete ${InstallDir}: $($_.Exception.Message)")
             }
         }
     }
@@ -298,15 +348,18 @@ $grpOptions.Size = New-Object System.Drawing.Size(460, 110)
 $contentPanel.Controls.Add($grpOptions)
 
 $chkPurgeData = New-Object System.Windows.Forms.CheckBox
-$chkPurgeData.Text = "Also delete backup profiles, history database, and logs (recommended for clean removal)"
+$chkPurgeData.Text = "Also delete backup profiles, settings, history database, and logs"
 $chkPurgeData.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Regular)
-$chkPurgeData.Checked = $true
+# M8 (finding L9): default is now UNCHECKED - a casual uninstall no longer
+# destroys the job catalog by accident; keeping data is the safe default for
+# a backup app (the manual -PurgeUserData switch still works).
+$chkPurgeData.Checked = $false
 $chkPurgeData.Location = New-Object System.Drawing.Point(15, 25)
 $chkPurgeData.Size = New-Object System.Drawing.Size(430, 36)
 $grpOptions.Controls.Add($chkPurgeData)
 
 $lblDataNotice = New-Object System.Windows.Forms.Label
-$lblDataNotice.Text = "Removes %LOCALAPPDATA%\FopherSync (jobs.json, settings.json, history.db, logs). Uncheck this if you plan to reinstall and want to keep your configured backup jobs."
+$lblDataNotice.Text = "By default, these files in %LOCALAPPDATA%\FopherSync (jobs.json, settings.json, history.db, logs) are kept, so reinstalling restores your backup jobs. Check this box only for a clean removal."
 $lblDataNotice.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblDataNotice.ForeColor = [System.Drawing.Color]::FromArgb(90, 90, 90)
 $lblDataNotice.Location = New-Object System.Drawing.Point(34, 62)
