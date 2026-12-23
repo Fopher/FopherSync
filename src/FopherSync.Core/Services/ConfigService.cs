@@ -187,6 +187,17 @@ public class ConfigService
             if (string.IsNullOrEmpty(settings.LogDirectory))
                 settings.LogDirectory = DefaultLogDirectory;
 
+            // M6/N1: warn when email alerts are configured in a state that is now refused
+            // (TLS off and insecure opt-in off), so an upgraded plaintext-relay user sees
+            // why alerts stopped instead of discovering it only in the run log.
+            if (settings.Notifications.SmtpEnabled
+                && !settings.Notifications.SmtpUseSsl
+                && !settings.Notifications.SmtpAllowInsecure)
+            {
+                _loadWarnings.Add("Email alerts will be refused: TLS encryption is off and the 'Allow insecure' opt-in is not enabled. " +
+                    "Turn TLS on in Settings, or enable the opt-in for a trusted local relay that cannot do TLS.");
+            }
+
             // One-time migration: re-save so the disk copy gets DPAPI-protected.
             // A protection failure must not crash startup; the in-memory values still work
             // and the file keeps its previous (plain) form until a save succeeds.

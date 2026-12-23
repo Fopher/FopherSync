@@ -65,6 +65,10 @@ public class NotificationSettings
     public string SmtpHost { get; set; } = "smtp.gmail.com";
     public int SmtpPort { get; set; } = 587;
     public bool SmtpUseSsl { get; set; } = true;
+    // N1: explicit opt-in for unencrypted SMTP. Default false = strict TLS enforcement:
+    // with SmtpUseSsl off and this off, the notifier refuses to send (no silent plaintext).
+    // Only trusted local/LAN relays that cannot do TLS need this.
+    public bool SmtpAllowInsecure { get; set; } = false;
     public string SmtpUsername { get; set; } = ""; // Gmail address
     public string SmtpPassword { get; set; } = ""; // Gmail App Password
     public string SenderEmail { get; set; } = "";

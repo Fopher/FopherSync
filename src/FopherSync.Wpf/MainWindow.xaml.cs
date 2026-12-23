@@ -416,7 +416,11 @@ public partial class MainWindow : Window
             await _historyDb.InsertRunRecordAsync(record);
 
             var dispatcher = new NotificationDispatcher(_settings.Notifications);
-            await dispatcher.DispatchAsync(record);
+            var notifyResults = await dispatcher.DispatchAsync(record);
+            // M6: surface notification failures in the GUI console (previously 100% silent). Failures only.
+            foreach (var r in notifyResults)
+                if (!r.Success)
+                    AppendConsoleLine($"[NOTIFY] {r.Channel}: {r.Message}");
         }
 
         RefreshDashboard();
@@ -1068,6 +1072,7 @@ public partial class MainWindow : Window
         EdtSmtpHost.Text = n.SmtpHost;
         EdtSmtpPort.Text = n.SmtpPort.ToString();
         ChkSmtpUseSsl.IsChecked = n.SmtpUseSsl;
+        ChkSmtpAllowInsecure.IsChecked = n.SmtpAllowInsecure;
         EdtSmtpUser.Text = n.SmtpUsername;
         EdtSmtpPass.Password = n.SmtpPassword;
         EdtRecipientEmail.Text = n.RecipientEmail;
@@ -1250,6 +1255,7 @@ public partial class MainWindow : Window
         n.SmtpHost = EdtSmtpHost.Text.Trim();
         if (int.TryParse(EdtSmtpPort.Text, out var port)) n.SmtpPort = port;
         n.SmtpUseSsl = ChkSmtpUseSsl.IsChecked == true;
+        n.SmtpAllowInsecure = ChkSmtpAllowInsecure.IsChecked == true;
         n.SmtpUsername = EdtSmtpUser.Text.Trim();
         n.SmtpPassword = EdtSmtpPass.Password;
         n.RecipientEmail = EdtRecipientEmail.Text.Trim();
@@ -1448,6 +1454,7 @@ public partial class MainWindow : Window
             SmtpHost = EdtSmtpHost.Text.Trim(),
             SmtpPort = port > 0 ? port : 587,
             SmtpUseSsl = ChkSmtpUseSsl.IsChecked == true,
+            SmtpAllowInsecure = ChkSmtpAllowInsecure.IsChecked == true,
             SmtpUsername = EdtSmtpUser.Text.Trim(),
             SmtpPassword = EdtSmtpPass.Password,
             RecipientEmail = EdtRecipientEmail.Text.Trim()

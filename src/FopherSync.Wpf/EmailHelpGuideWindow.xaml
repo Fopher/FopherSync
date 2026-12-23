@@ -59,6 +59,7 @@
                             <StackPanel>
                                 <TextBlock Text="• Recommended Ports: Use Port 587 (STARTTLS) or Port 465 (SSL/TLS)." FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
                                 <TextBlock Text="• Unauthenticated LAN: Leave Email &amp; Password BLANK only if your internal subnet is whitelisted on your relay." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="• Relay cannot do TLS? Some home NAS relays only support unencrypted LAN delivery. Enable 'Allow insecure (unencrypted) SMTP' in Settings for trusted local networks only." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 
@@ -66,7 +67,7 @@
                         <Border Background="#2B1616" BorderBrush="{StaticResource DangerRedBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
                             <StackPanel>
                                 <TextBlock Text="🚫 Avoid Port 25 (Insecure &amp; Blocked)" FontWeight="Bold" Foreground="{StaticResource DangerRedBrush}" FontSize="12" Margin="0,0,0,4" />
-                                <TextBlock Text="Do NOT use Port 25 for sending mail. It transmits traffic in plain unencrypted text and is blocked by virtually all residential ISPs to prevent spam. Always stick to encrypted Port 587 or 465." FontSize="12" Foreground="#FF8A80" TextWrapping="Wrap" />
+                                <TextBlock Text="Do NOT use Port 25 for sending mail. It transmits traffic in plain unencrypted text and is blocked by virtually all residential ISPs to prevent spam. Always stick to encrypted Port 587 or 465 unless your relay genuinely cannot do TLS (trusted LAN relays only, via the 'Allow insecure' opt-in in Settings)." FontSize="12" Foreground="#FF8A80" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

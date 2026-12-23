@@ -15,8 +15,21 @@ public partial class EmailErrorDialog : Window
 
         if (!isAuthError)
         {
-            TxtTitle.Text = "Email Connection Failed";
-            TxtMessage.Text = "Could not deliver email to the SMTP server. Please check the host address, port, and SSL/TLS toggle.";
+            // M6: local (pre-network) rejections never reached the server; do not blame
+            // the connection. The policy/address checks happen inside SmtpNotifier.
+            bool isLocalRejection = rawErrorMessage.Contains("security policy", StringComparison.OrdinalIgnoreCase)
+                || rawErrorMessage.Contains("SMTP address error", StringComparison.OrdinalIgnoreCase);
+
+            if (isLocalRejection)
+            {
+                TxtTitle.Text = "Email Not Sent (Local Security Check)";
+                TxtMessage.Text = "FopherSync stopped this email before contacting the server. Read the detail below and adjust the TLS encryption or address settings.";
+            }
+            else
+            {
+                TxtTitle.Text = "Email Connection Failed";
+                TxtMessage.Text = "Could not deliver email to the SMTP server. Please check the host address, port, and TLS encryption setting.";
+            }
         }
         else
         {
@@ -70,6 +83,11 @@ public partial class EmailErrorDialog : Window
 
         if (string.IsNullOrWhiteSpace(clean))
             return string.Empty;
+
+        // M6: local (pre-network) rejections are not server responses; show them verbatim.
+        if (clean.Contains("security policy", StringComparison.OrdinalIgnoreCase)
+            || clean.Contains("SMTP address error", StringComparison.OrdinalIgnoreCase))
+            return clean;
 
         return $"Server response: {clean}";
     }

@@ -771,9 +771,15 @@
                                             <TextBox x:Name="EdtSmtpPort" Text="587" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="4" VerticalAlignment="Bottom" Margin="0,0,0,8">
-                                            <CheckBox x:Name="ChkSmtpUseSsl" Content="Use SSL / TLS" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <CheckBox x:Name="ChkSmtpUseSsl" Content="Use TLS encryption" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                      ToolTip="Port 465 connects with TLS immediately; other ports require STARTTLS. The send fails if the server does not support it." />
                                         </StackPanel>
                                     </Grid>
+
+                                    <!-- N1: unencrypted SMTP is only allowed behind an explicit opt-in -->
+                                    <CheckBox x:Name="ChkSmtpAllowInsecure" Content="Allow insecure (unencrypted) SMTP" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"
+                                              ToolTip="Permits sending without encryption, for trusted local or LAN relays that cannot do TLS. Only relevant when 'Use TLS encryption' is off." />
+                                    <TextBlock Text="Leave this off unless your mail relay genuinely cannot do TLS (some home NAS relays). With TLS encryption off and this opt-in off, FopherSync refuses to send instead of exposing your password in plain text." Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" />
 
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>

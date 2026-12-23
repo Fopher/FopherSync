@@ -284,4 +284,67 @@ public class ConfigServiceTests : IDisposable
         Assert.Equal("", loaded.Notifications.DiscordWebhookUrl);
         Assert.Equal("", loaded.Notifications.NtfyToken);
     }
+
+    // ---------- M6/N1: plaintext SMTP config warns at load ----------
+
+    [Fact]
+    public void LoadSettings_PlaintextSmtpWithoutOptIn_Warns()
+    {
+        var dir = NewConfigDir();
+        var svc = new ConfigService(dir);
+        File.WriteAllText(svc.SettingsFilePath,
+            """
+            {"Notifications": {"SmtpEnabled": true, "SmtpUseSsl": false}}
+            """);
+
+        svc.LoadSettings();
+
+        // Upgraded plaintext-relay users must see WHY alerts stopped, not just find it in the run log.
+        Assert.Contains(svc.LoadWarnings, w => w.Contains("Email alerts will be refused"));
+    }
+
+    [Fact]
+    public void LoadSettings_PlaintextSmtpWithOptIn_NoWarning()
+    {
+        var dir = NewConfigDir();
+        var svc = new ConfigService(dir);
+        File.WriteAllText(svc.SettingsFilePath,
+            """
+            {"Notifications": {"SmtpEnabled": true, "SmtpUseSsl": false, "SmtpAllowInsecure": true}}
+            """);
+
+        svc.LoadSettings();
+
+        Assert.DoesNotContain(svc.LoadWarnings, w => w.Contains("Email alerts will be refused"));
+    }
+
+    [Fact]
+    public void LoadSettings_TlsSmtp_NoWarning()
+    {
+        var dir = NewConfigDir();
+        var svc = new ConfigService(dir);
+        File.WriteAllText(svc.SettingsFilePath,
+            """
+            {"Notifications": {"SmtpEnabled": true, "SmtpUseSsl": true}}
+            """);
+
+        svc.LoadSettings();
+
+        Assert.DoesNotContain(svc.LoadWarnings, w => w.Contains("Email alerts will be refused"));
+    }
+
+    [Fact]
+    public void LoadSettings_SmtpDisabled_PlainConfig_NoWarning()
+    {
+        var dir = NewConfigDir();
+        var svc = new ConfigService(dir);
+        File.WriteAllText(svc.SettingsFilePath,
+            """
+            {"Notifications": {"SmtpEnabled": false, "SmtpUseSsl": false}}
+            """);
+
+        svc.LoadSettings();
+
+        Assert.DoesNotContain(svc.LoadWarnings, w => w.Contains("Email alerts will be refused"));
+    }
 }

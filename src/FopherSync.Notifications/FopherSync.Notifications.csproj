@@ -16,4 +16,9 @@
     <ProjectReference Include="..\FopherSync.Core\FopherSync.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- M6: internal TLS-policy/HTML-build helpers are unit-tested from the Core.Tests project -->
+    <InternalsVisibleTo Include="FopherSync.Core.Tests" />
+  </ItemGroup>
+
 </Project>

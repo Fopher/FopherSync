@@ -238,7 +238,11 @@ public partial class App : Application
 
         // Dispatch notifications (ntfy.sh, Discord, Gmail/SMTP)
         var dispatcher = new NotificationDispatcher(settings.Notifications);
-        await dispatcher.DispatchAsync(record);
+        var notifyResults = await dispatcher.DispatchAsync(record);
+        // M6: surface notification failures in the scheduled-run log (previously 100% silent). Failures only.
+        foreach (var r in notifyResults)
+            if (!r.Success)
+                AppendScheduledRunLog($"[NOTIFY] '{job.Name}': {r.Channel} failed - {r.Message}");
 
         // If sleep on complete is enabled, display the 60s countdown dialog (unless within quiet hours)
         if (settings.SleepAfterComplete)
@@ -426,7 +430,11 @@ public partial class App : Application
             job.LastRunMessage = record.ExitSummary;
 
             await db.InsertRunRecordAsync(record);
-            await dispatcher.DispatchAsync(record);
+            var notifyResults = await dispatcher.DispatchAsync(record);
+            // M6: surface notification failures in the scheduled-run log (previously 100% silent). Failures only.
+            foreach (var r in notifyResults)
+                if (!r.Success)
+                    Log($"[NOTIFY] '{job.Name}': {r.Channel} failed - {r.Message}");
 
             Log($"Finished job: '{job.Name}' -> {record.Status} ({record.DurationSeconds:F1}s, {record.FilesCopied} copied)");
         }

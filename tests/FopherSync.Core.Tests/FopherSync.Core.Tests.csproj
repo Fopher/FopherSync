@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\FopherSync.Core\FopherSync.Core.csproj" />
     <ProjectReference Include="..\..\src\FopherSync.Scheduler\FopherSync.Scheduler.csproj" />
+    <ProjectReference Include="..\..\src\FopherSync.Notifications\FopherSync.Notifications.csproj" />
   </ItemGroup>
 
 </Project>
