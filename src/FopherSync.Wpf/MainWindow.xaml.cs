@@ -726,12 +726,18 @@ public partial class MainWindow : Window
 
     private void RestartAsAdminAndExit()
     {
-        if (App.TryRestartAsAdministrator(out var error))
+        if (App.TryRestartAsAdministrator(out var error, out bool userCancelled))
         {
             _isExplicitExit = true;
             try { MyTaskbarIcon.Dispose(); } catch { }
             Close();
             Application.Current.Shutdown();
+        }
+        else if (userCancelled)
+        {
+            // M7 (@ux audit, M7 finding 1): a deliberate UAC decline is not a failure -
+            // give it cancel-specific framing instead of "Elevation Failed" + Error icon.
+            MessageBox.Show(error, "Administrator Restart Cancelled", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         else if (!string.IsNullOrWhiteSpace(error))
         {
@@ -1763,10 +1769,12 @@ public partial class MainWindow : Window
 
         if (_settings.RemoteServer.WakeOnLanEnabled && !string.IsNullOrWhiteSpace(_settings.RemoteServer.ServerMacAddress))
         {
+            // M7 (@skeptic F5): the tray path now logs WoL progress like the main-window path.
             await WakeOnLanService.WakeAndAwaitAsync(
                 _settings.RemoteServer.ServerMacAddress,
                 _settings.RemoteServer.ServerHostName,
-                _settings.RemoteServer.WakeWaitSeconds);
+                _settings.RemoteServer.WakeWaitSeconds,
+                msg => AppendConsoleLine(msg));
         }
 
         foreach (var job in scheduledJobs)
@@ -1776,12 +1784,21 @@ public partial class MainWindow : Window
 
         if (_settings.RemoteServer.SleepServerAfterComplete)
         {
+            // M7 adjacent fix: the tray path was the only remote-sleep caller that did not
+            // pass the stored credentials (the 2-arg overload sends them empty), so tray
+            // runs could not authenticate. Mirrors the headless all-scheduled call shape.
             await WakeOnLanService.ExecuteRemoteSleepAsync(
                 _settings.RemoteServer.ServerHostName,
-                _settings.RemoteServer.RemoteSleepCommand);
+                _settings.RemoteServer.RemoteSleepCommand,
+                _settings.RemoteServer.ServerUsername,
+                _settings.RemoteServer.ServerPassword,
+                msg => AppendConsoleLine(msg));
         }
 
-        if (_settings.SleepAfterComplete)
+        // M7 adjacent fix: the tray path was the only sleep-after-complete caller without
+        // the quiet-hours gate; every other path (main-window run-all, single job, headless)
+        // suppresses the dialog within quiet hours.
+        if (_settings.SleepAfterComplete && !PowerService.IsWithinPreventSleepHours(_settings))
         {
             var sleepDialog = new SleepCountdownDialog("All Scheduled Backups");
             sleepDialog.Show();

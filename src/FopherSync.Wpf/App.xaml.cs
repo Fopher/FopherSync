@@ -61,26 +61,38 @@ public partial class App : Application
             }
         }
 
-        for (int i = 0; i < e.Args.Length - 1; i++)
-        {
-            if (e.Args[i].Equals("--wait-for-pid", StringComparison.OrdinalIgnoreCase) &&
-                int.TryParse(e.Args[i + 1], out int oldPid) && oldPid > 0)
+        // M7 (finding M5-b): single-instance enforcement for GUI launches. An elevation
+        // restart retries acquisition for ~15s so an old instance that is still closing
+        // cannot leave the user with a dead app (the pre-M7 one-shot PID wait + immediate
+        // self-Shutdown did exactly that). A normal second launch keeps the instant
+        // signal-and-exit behavior so bring-to-front stays immediate. Headless invocations
+        // already returned above and never reach this block.
+        bool isElevationRestart = e.Args.Any(a => a.Equals("--elevation-restart", StringComparison.OrdinalIgnoreCase));
+        bool acquired = await StartupHandoff.AcquireWithRetryAsync(
+            () =>
             {
                 try
                 {
-                    using var oldProc = System.Diagnostics.Process.GetProcessById(oldPid);
-                    oldProc.WaitForExit(5000);
+                    _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
+                    if (createdNew) return true;
+                    _singleInstanceMutex.Dispose();
+                    _singleInstanceMutex = null;
+                    return false;
                 }
-                catch { /* Already exited */ }
-                break;
-            }
-        }
+                catch
+                {
+                    // Includes AbandonedMutexException (a previous owner died holding the lock):
+                    // keep retrying; the give-up path below reports a stuck lock instead of crashing.
+                    _singleInstanceMutex = null;
+                    return false;
+                }
+            },
+            attempts: isElevationRestart ? StartupHandoff.RestartRetryAttempts : 1,
+            delayMs: StartupHandoff.RestartRetryDelayMs);
 
-        // Single-instance enforcement for GUI launches
-        _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
-        if (!createdNew)
+        if (!acquired)
         {
-            // Another instance is already running. Signal it to restore its window.
+            // Another instance holds the lock. Signal it to restore its window (best effort).
             try
             {
                 if (EventWaitHandle.TryOpenExisting(EventName, out var signalEvent))
@@ -90,6 +102,17 @@ public partial class App : Application
                 }
             }
             catch { }
+
+            if (isElevationRestart)
+            {
+                // Wording is flow-neutral on purpose: this dialog also serves the job-save
+                // and settings-save elevation flows, where those changes are persisted
+                // BEFORE the restart is offered - only the task sync goes unapplied
+                // (@reviewer M7 finding 1). "The action you asked for did not complete"
+                // is accurate for all three flows and matches the decline copy.
+                MessageBox.Show("FopherSync could not restart as Administrator: the previous window did not close and release its lock in time.\n\nThe action you asked for did not complete. FopherSync may still be open in its original window; if it is still open, close it and try again.",
+                    "Restart Did Not Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
 
             Shutdown();
             return;
@@ -151,9 +174,10 @@ public partial class App : Application
     private const string MutexName = "Local\\FopherSync_SingleInstance_Mutex";
     private const string EventName = "Local\\FopherSync_BringToFront_Event";
 
-    public static bool TryRestartAsAdministrator(out string? error)
+    public static bool TryRestartAsAdministrator(out string? error, out bool userCancelled)
     {
         error = null;
+        userCancelled = false;
         try
         {
             var exePath = Environment.ProcessPath;
@@ -166,7 +190,10 @@ public partial class App : Application
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = exePath,
-                Arguments = $"--wait-for-pid {Environment.ProcessId}",
+                // M7 (finding M5-b): marker for the retry handoff. The elevated instance
+                // retries single-instance acquisition (~15s) instead of the old one-shot
+                // PID wait + immediate self-Shutdown that could leave the app dead.
+                Arguments = "--elevation-restart",
                 UseShellExecute = true,
                 Verb = "runas"
             };
@@ -176,7 +203,13 @@ public partial class App : Application
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            // User cancelled the UAC prompt
+            // M7 (finding M5-c): a UAC decline must not be a silent no-op. The caller
+            // (RestartAsAdminAndExit) surfaces this in its dialog with cancel-specific
+            // framing. The message stays flow-neutral: this method also serves the
+            // job-save and settings-save elevation flows, where "the backup did not run"
+            // would be misleading (@skeptic review, M7).
+            userCancelled = true;
+            error = "You cancelled the Administrator prompt, so this action did not complete. Try again and approve the prompt to run with the required permissions.";
             return false;
         }
         catch (Exception ex)
@@ -244,14 +277,22 @@ public partial class App : Application
             if (!r.Success)
                 AppendScheduledRunLog($"[NOTIFY] '{job.Name}': {r.Channel} failed - {r.Message}");
 
-        // If sleep on complete is enabled, display the 60s countdown dialog (unless within quiet hours)
-        if (settings.SleepAfterComplete)
+        // Residual (26): headless runs must stay invisible (AGENTS.md Section 4) - the 60s
+        // countdown dialog is replaced by a direct sleep request, logged for auditability.
+        if (PowerService.ShouldRequestHeadlessSleep(settings))
         {
-            if (!PowerService.IsWithinPreventSleepHours(settings))
-            {
-                var sleepDialog = new SleepCountdownDialog(job.Name);
-                sleepDialog.ShowDialog();
-            }
+            AppendScheduledRunLog("[POWER] Sleep-after-complete: scheduled runs skip the countdown dialog. Requesting sleep now.");
+            // M7 (@skeptic F2): log the outcome too - with forceCritical:false a held
+            // sleep blocker makes Sleep() return false, which would otherwise be silent.
+            bool slept = PowerService.Sleep();
+            AppendScheduledRunLog(slept
+                ? "[POWER] Sleep request succeeded; the system has resumed."
+                : "[POWER] Sleep request was declined by an active sleep blocker; the system stayed awake.");
+        }
+        else if (settings.SleepAfterComplete)
+        {
+            // Phrasing aligned with the all-scheduled headless path (@ux audit, M7 finding 3).
+            AppendScheduledRunLog($"[POWER] Sleep-after-complete is enabled, but suppressed because current time is within quiet hours ({PowerService.FormatPreventSleepWindow(settings)}). System will remain awake.");
         }
     }
 
@@ -455,23 +496,23 @@ public partial class App : Application
                 msg => Log(msg));
         }
 
-        // If global sleep setting is enabled, display the 60s countdown dialog before powering down (unless within quiet hours)
-        if (settings.SleepAfterComplete)
+        // Residual (26): headless runs must stay invisible (AGENTS.md Section 4) - the 60s
+        // countdown dialog is replaced by a direct sleep request, logged for auditability.
+        if (PowerService.ShouldRequestHeadlessSleep(settings))
         {
-            if (PowerService.IsWithinPreventSleepHours(settings))
-            {
-                Log($"[POWER] Sleep-after-complete is enabled, but suppressed because current time is within quiet hours ({PowerService.FormatPreventSleepWindow(settings)}). System will remain awake.");
-            }
-            else
-            {
-                Log("Sleep-after-complete enabled — showing countdown.");
-                var summaryMsg = totalCopied > 0
-                    ? $"All scheduled backups completed successfully ({totalCopied:N0} files copied)."
-                    : "All scheduled backups completed. Files are already fully up to date (0 new files needed copying).";
-
-                var sleepDialog = new SleepCountdownDialog("All Scheduled Backups", summaryMsg);
-                sleepDialog.ShowDialog();
-            }
+            var summaryMsg = totalCopied > 0
+                ? $"All scheduled backups completed successfully ({totalCopied:N0} files copied)."
+                : "All scheduled backups completed. Files are already fully up to date (0 new files needed copying).";
+            Log($"[POWER] Sleep-after-complete: scheduled runs skip the countdown dialog. {summaryMsg} Requesting sleep now.");
+            // M7 (@skeptic F2): log the outcome too - see the single-job headless path.
+            bool slept = PowerService.Sleep();
+            Log(slept
+                ? "[POWER] Sleep request succeeded; the system has resumed."
+                : "[POWER] Sleep request was declined by an active sleep blocker; the system stayed awake.");
+        }
+        else if (settings.SleepAfterComplete)
+        {
+            Log($"[POWER] Sleep-after-complete is enabled, but suppressed because current time is within quiet hours ({PowerService.FormatPreventSleepWindow(settings)}). System will remain awake.");
         }
 
         Log("=== Scheduled run finished ===");

@@ -219,7 +219,7 @@ public static class WakeOnLanService
             // 2. Try Microsoft Sysinternals psshutdown.exe (uses standard Windows SMB/RPC - works in home Workgroups without WinRM configuration)
             try
             {
-                var psshutdownPath = await GetOrDownloadPsShutdownAsync();
+                var psshutdownPath = await GetOrDownloadPsShutdownAsync(logCallback);
                 if (!string.IsNullOrEmpty(psshutdownPath) && File.Exists(psshutdownPath))
                 {
                     logCallback?.Invoke($"[REMOTE SLEEP] Sending sleep command via Microsoft Sysinternals psshutdown to '\\\\{target}'...");
@@ -258,9 +258,10 @@ public static class WakeOnLanService
             }
 
             // 3. Fallback: Windows 10 Pro remote sleep via PowerShell Remoting (WinRM)
-            var credPart = !string.IsNullOrWhiteSpace(username)
-                ? $"$sec = ConvertTo-SecureString '{password.Replace("'", "''")}' -AsPlainText -Force; $cred = New-Object System.Management.Automation.PSCredential ('{username.Replace("'", "''")}', $sec); "
-                : "";
+            // M7 (finding H6): credentials travel in the CHILD PROCESS ENVIRONMENT BLOCK, not
+            // the command line. Anything passed through -Command arguments is world-readable
+            // via Win32_Process; the child reads $env: references instead.
+            var credPart = BuildWinRmCredentialPart(username, password);
             var credArg = !string.IsNullOrWhiteSpace(username) ? "-Credential $cred " : "";
             var psCmd = $"{credPart}Invoke-Command -ComputerName '{target}' {credArg}-ScriptBlock {{ (Add-Type -MemberDefinition '[DllImport(\"powrprof.dll\")] public static extern bool SetSuspendState(bool h, bool f, bool d);' -Name 'P' -Namespace 'W' -PassThru)::SetSuspendState($false, $true, $false) }}";
 
@@ -273,6 +274,7 @@ public static class WakeOnLanService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            ApplyCredentialEnv(defaultPsi, username, password);
 
             using var defaultProc = Process.Start(defaultPsi);
             if (defaultProc != null)
@@ -423,9 +425,9 @@ public static class WakeOnLanService
 
         // 3. Test authenticated command
         logCallback?.Invoke($"[PAIR] Testing WinRM remoting to '{target}'...");
-        var credPart = !string.IsNullOrWhiteSpace(username)
-            ? $"$sec = ConvertTo-SecureString '{password.Replace("'", "''")}' -AsPlainText -Force; $cred = New-Object System.Management.Automation.PSCredential ('{username.Replace("'", "''")}', $sec); "
-            : "";
+        // M7 (finding H6): credentials travel in the child process environment block, not
+        // the command line (same handoff as the WinRM sleep path above).
+        var credPart = BuildWinRmCredentialPart(username, password);
         var credArg = !string.IsNullOrWhiteSpace(username) ? "-Credential $cred " : "";
         var testCmd = $"{credPart}Invoke-Command -ComputerName '{target}' {credArg}-ScriptBlock {{ $env:COMPUTERNAME }}";
 
@@ -440,6 +442,7 @@ public static class WakeOnLanService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            ApplyCredentialEnv(psi, username, password);
 
             using var proc = Process.Start(psi);
             if (proc != null)
@@ -460,7 +463,9 @@ public static class WakeOnLanService
                 }
                 if (errMsg.Contains("ServerNotTrusted", StringComparison.OrdinalIgnoreCase) || errMsg.Contains("TrustedHosts", StringComparison.OrdinalIgnoreCase))
                 {
-                    return (false, $"Local machine has not yet trusted '{target}'. Please run Register-Scheduled-Task.bat as Administrator once to authorize TrustedHosts.");
+                    // M7 (H6 adjacent fix): this referenced a file that does not exist.
+                    // The real one-time registrar is "Run Once Only - Enable Task Scheduler Backups.bat".
+                    return (false, $"Local machine has not yet trusted '{target}'. Please run 'Run Once Only - Enable Task Scheduler Backups.bat' once as Administrator to authorize TrustedHosts.");
                 }
                 if (errMsg.Contains("Connecting to remote server", StringComparison.OrdinalIgnoreCase) || errMsg.Contains("WinRM", StringComparison.OrdinalIgnoreCase))
                 {
@@ -477,19 +482,77 @@ public static class WakeOnLanService
         }
     }
 
+    // M7 (finding H6): environment-block credential handoff for WinRM child processes.
+    // The password never appears in the command line (world-readable via Win32_Process);
+    // the child PowerShell reads the $env: references instead.
+    internal const string EnvUserVar = "FOPHERSYNC_SRV_USER";
+    internal const string EnvPassVar = "FOPHERSYNC_SRV_PASS";
+
+    /// <summary>
+    /// Builds the PowerShell credential prefix using $env: references. Returns "" when no
+    /// username is supplied (the caller then omits -Credential). No quote-escaping of the
+    /// password is needed anymore: env values are never parsed as command text.
+    /// </summary>
+    internal static string BuildWinRmCredentialPart(string username, string password)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return "";
+        // NOTE: the literal "$env:" must precede each interpolation hole; "${Var}" would be
+        // C# interpolation syntax and would swallow the "$env:" prefix (caught by test).
+        return $"$sec = ConvertTo-SecureString $env:{EnvPassVar} -AsPlainText -Force; $cred = New-Object System.Management.Automation.PSCredential ($env:{EnvUserVar}, $sec); ";
+    }
+
+    /// <summary>Passes the credentials to the child process environment block (no-op without a username).</summary>
+    internal static void ApplyCredentialEnv(ProcessStartInfo psi, string username, string password)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return;
+        psi.EnvironmentVariables[EnvUserVar] = username;
+        psi.EnvironmentVariables[EnvPassVar] = password;
+    }
+
+    /// <summary>
+    /// SHA-256 pin for psshutdown.exe (M7 finding H6 download hygiene). Captured 2026-12-23
+    /// from https://live.sysinternals.com/psshutdown.exe (659,272 bytes). If Sysinternals
+    /// ships a new build the pin stops matching and the SMB path is refused (fail closed,
+    /// WinRM fallback continues); refresh the pin deliberately after verifying the new binary.
+    /// </summary>
+    internal const string PsShutdownSha256 = "E802BF976FC089A1D39BE817D336CC5C1690FE5BF066D2EC4361C4D53EC3EA7F";
+
+    internal static string ComputeSha256Hex(ReadOnlySpan<byte> bytes)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    internal static bool VerifyPsShutdownHash(ReadOnlySpan<byte> bytes)
+        => ComputeSha256Hex(bytes).Equals(PsShutdownSha256, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Gets the path to Microsoft Sysinternals psshutdown.exe, downloading it from Microsoft if needed.
+    /// M7 (finding H6): cached under %LOCALAPPDATA%\FopherSync (BaseDirectory is Program Files,
+    /// unwritable when not elevated) and SHA-256-pinned: cached AND freshly downloaded bytes are
+    /// verified against the pin; a mismatch is refused (fail closed) and reported via logCallback.
     /// </summary>
-    public static async Task<string?> GetOrDownloadPsShutdownAsync()
+    public static async Task<string?> GetOrDownloadPsShutdownAsync(Action<string>? logCallback = null)
     {
-        var localPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "psshutdown.exe");
-        if (File.Exists(localPath)) return localPath;
+        var cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FopherSync");
+        var localPath = Path.Combine(cacheDir, "psshutdown.exe");
+
+        if (File.Exists(localPath))
+        {
+            if (VerifyPsShutdownHash(File.ReadAllBytes(localPath))) return localPath;
+            logCallback?.Invoke("[REMOTE SLEEP] Cached psshutdown.exe failed SHA-256 verification; ignoring it and re-downloading.");
+        }
 
         try
         {
+            Directory.CreateDirectory(cacheDir);
             using var http = new HttpClient();
             http.Timeout = TimeSpan.FromSeconds(15);
             var bytes = await http.GetByteArrayAsync("https://live.sysinternals.com/psshutdown.exe");
+
+            if (!VerifyPsShutdownHash(bytes))
+            {
+                logCallback?.Invoke("[REMOTE SLEEP] Downloaded psshutdown.exe failed SHA-256 verification; refusing to run it. Remote sleep will use the WinRM path instead.");
+                return null;
+            }
+
             await File.WriteAllBytesAsync(localPath, bytes);
             return localPath;
         }

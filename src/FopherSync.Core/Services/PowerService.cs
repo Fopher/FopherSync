@@ -16,13 +16,16 @@ public static class PowerService
     /// Suspends the computer to Sleep mode.
     /// Crucially passes disableWakeEvent = false so hardware wake timers (e.g. Task Scheduler WakeToRun)
     /// remain enabled to wake the machine for the next scheduled backup.
+    /// M7 (finding L5): forceCritical is FALSE so existing sleep-request blockers from other
+    /// applications (an active download, a presentation) are respected. Trade-off: sleep may
+    /// not happen while a blocker is held, which is the intended behavior.
     /// </summary>
     public static bool Sleep()
     {
         try
         {
             Debug.WriteLine("[PowerService] Entering sleep mode...");
-            return SetSuspendState(hibernate: false, forceCritical: true, disableWakeEvent: false);
+            return SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false);
         }
         catch (Exception ex)
         {
@@ -88,5 +91,15 @@ public static class PowerService
         int h12 = h24 % 12;
         if (h12 == 0) h12 = 12;
         return $"{h12:D2}:{m:D2} {amPm}";
+    }
+
+    /// <summary>
+    /// M7 residual (26): headless runs must stay invisible (AGENTS.md Section 4), so the
+    /// 60s countdown dialog is replaced by a direct sleep request. This predicate is the
+    /// single gate both headless paths use: sleep-after-complete enabled AND outside quiet hours.
+    /// </summary>
+    public static bool ShouldRequestHeadlessSleep(AppSettings settings)
+    {
+        return settings != null && settings.SleepAfterComplete && !IsWithinPreventSleepHours(settings);
     }
 }
