@@ -39,6 +39,10 @@ public class BackupJob
     // Scripts
     public string? PreBackupScript { get; set; }
     public string? PostBackupScript { get; set; }
+    // M2: per-job timeout (seconds) for the pre/post backup script hooks. Default 600
+    // (10 minutes); 0 disables the timeout (a script may then run until the job's
+    // cancellation). Clamped to 0..86400 in the job editor.
+    public int ScriptTimeoutSeconds { get; set; } = 600;
 
     // Scheduling & Power Management
     public bool IsScheduled { get; set; } = false;

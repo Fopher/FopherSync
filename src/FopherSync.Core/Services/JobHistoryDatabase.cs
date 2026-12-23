@@ -7,6 +7,9 @@ public class JobHistoryDatabase
 {
     private readonly string _connectionString;
 
+    /// <summary>L3: run-history retention window. Records older than this are pruned on open.</summary>
+    public const int RetentionDays = 90;
+
     public JobHistoryDatabase(string dbPath)
     {
         var dir = Path.GetDirectoryName(dbPath);
@@ -50,6 +53,26 @@ public class JobHistoryDatabase
             CREATE INDEX IF NOT EXISTS idx_runhistory_jobid ON RunHistory(JobId);
             CREATE INDEX IF NOT EXISTS idx_runhistory_starttime ON RunHistory(StartTime DESC);
         """;
+        cmd.ExecuteNonQuery();
+
+        // L3: RunHistory is append-only; prune old records on open so it cannot grow forever.
+        // Best effort (M5 gate M-2): housekeeping must never break GUI startup or a headless
+        // run - a SQLITE_BUSY or any other failure here simply defers pruning to the next open.
+        try { PruneOldRecords(conn); }
+        catch { /* best effort */ }
+    }
+
+    /// <summary>
+    /// L3: deletes run-history records older than <see cref="RetentionDays"/> days.
+    /// StartTime is stored as an ISO-8601 UTC ("o") string, so a lexicographic cutoff
+    /// comparison is chronologically correct for the fixed-width UTC format.
+    /// </summary>
+    private void PruneOldRecords(SqliteConnection conn)
+    {
+        var cutoff = DateTime.UtcNow.AddDays(-RetentionDays).ToString("o");
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM RunHistory WHERE StartTime < $Cutoff;";
+        cmd.Parameters.AddWithValue("$Cutoff", cutoff);
         cmd.ExecuteNonQuery();
     }
 

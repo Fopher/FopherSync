@@ -22,6 +22,7 @@ public partial class App : Application
             try
             {
                 var crashPath = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FopherSync", "crash.log");
+                RotateLogIfLarge(crashPath, MaxDiagnosticLogBytes); // L3: bound crash.log growth
                 System.IO.File.AppendAllText(crashPath, $"[{DateTime.Now}] {args.Exception}\n\n");
             }
             catch { }
@@ -266,6 +267,28 @@ public partial class App : Application
         IntPtr processHandle, int processInformationClass,
         ref ProcessBasicInformation processInformation, int processInformationLength, out int returnLength);
 
+    /// <summary>L3: diagnostic logs (crash.log, scheduled_run.log) rotate once they exceed this size.</summary>
+    private const long MaxDiagnosticLogBytes = 1024 * 1024; // 1 MB
+
+    /// <summary>
+    /// L3: rotates a log file once it exceeds maxBytes by renaming it to "&lt;name&gt;.1"
+    /// (overwriting any previous rotation). Best effort: rotation failures must never
+    /// break logging or the run. Called before each append so the crash log and the
+    /// headless scheduled-run log cannot grow without bound.
+    /// </summary>
+    private static void RotateLogIfLarge(string path, long maxBytes)
+    {
+        try
+        {
+            var fi = new System.IO.FileInfo(path);
+            if (!fi.Exists || fi.Length < maxBytes) return;
+            var rotated = path + ".1";
+            try { System.IO.File.Delete(rotated); } catch { /* best effort */ }
+            fi.MoveTo(rotated);
+        }
+        catch { /* best effort */ }
+    }
+
     /// <summary>
     /// Appends a timestamped line to the headless scheduled-run log. Best effort:
     /// logging failures must never affect the run itself.
@@ -277,6 +300,7 @@ public partial class App : Application
             var logPath = System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "FopherSync", "scheduled_run.log");
+            RotateLogIfLarge(logPath, MaxDiagnosticLogBytes); // L3: bound scheduled_run.log growth
             System.IO.File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
         }
         catch { }
@@ -328,7 +352,11 @@ public partial class App : Application
 
         void Log(string msg)
         {
-            try { System.IO.File.AppendAllText(crashLogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {msg}\n"); }
+            try
+            {
+                RotateLogIfLarge(crashLogPath, MaxDiagnosticLogBytes); // L3: bound scheduled_run.log growth
+                System.IO.File.AppendAllText(crashLogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {msg}\n");
+            }
             catch { }
         }
 

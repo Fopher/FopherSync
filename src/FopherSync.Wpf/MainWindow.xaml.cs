@@ -695,6 +695,7 @@ public partial class MainWindow : Window
         RdoUseGlobalRetention.IsChecked = job.UseGlobalRetention;
         RdoCustomRetention.IsChecked = !job.UseGlobalRetention;
         EdtJobRetentionCount.Text = Math.Max(0, job.RetentionCount).ToString();
+        EdtJobScriptTimeout.Text = job.ScriptTimeoutSeconds.ToString();
         PanelIterationOptions.Visibility = job.KeepIterations ? Visibility.Visible : Visibility.Collapsed;
         BdrDestructiveWarning.Visibility = (job.Mode == BackupMode.Mirror || job.Mode == BackupMode.Move) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -816,6 +817,8 @@ public partial class MainWindow : Window
         _currentEditingJob.UseGlobalRetention = RdoUseGlobalRetention.IsChecked == true;
         if (int.TryParse(EdtJobRetentionCount.Text.Trim(), out var jobRetention))
             _currentEditingJob.RetentionCount = Math.Clamp(jobRetention, 0, 999);
+        if (int.TryParse(EdtJobScriptTimeout.Text.Trim(), out var scriptTimeout))
+            _currentEditingJob.ScriptTimeoutSeconds = Math.Clamp(scriptTimeout, 0, 86400);
 
         if (!_jobs.Any(j => j.Id == _currentEditingJob.Id))
             _jobs.Add(_currentEditingJob);

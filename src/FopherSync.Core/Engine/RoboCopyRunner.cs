@@ -109,14 +109,29 @@ public class RoboCopyRunner
         if (!string.IsNullOrWhiteSpace(job.PreBackupScript))
         {
             OnOutputLine?.Invoke($"[PRE-SCRIPT] Executing pre-backup script: {job.PreBackupScript}");
-            var preSuccess = await ExecuteScriptAsync(job.PreBackupScript, cancellationToken);
-            if (!preSuccess)
+            // M2: a pre-script that fails, times out, or is cancelled aborts the job (the
+            // backup has not run yet). Each outcome gets a truthful message.
+            var preOutcome = await ExecuteScriptAsync(job.PreBackupScript, job.ScriptTimeoutSeconds, cancellationToken);
+            if (preOutcome != ScriptOutcome.Success)
             {
                 record.EndTime = DateTime.UtcNow;
                 record.DurationSeconds = (record.EndTime - record.StartTime).TotalSeconds;
                 record.Status = JobStatus.Failed;
-                record.ExitSummary = "Pre-backup script failed or timed out.";
-                record.ErrorDetails = "Pre-backup script returned non-zero exit code.";
+                switch (preOutcome)
+                {
+                    case ScriptOutcome.TimedOut:
+                        record.ExitSummary = $"Pre-backup script timed out after {job.ScriptTimeoutSeconds}s and was terminated.";
+                        record.ErrorDetails = $"The pre-backup script exceeded its {job.ScriptTimeoutSeconds}s timeout. Increase the job's script timeout or fix the script.";
+                        break;
+                    case ScriptOutcome.Cancelled:
+                        record.ExitSummary = "Pre-backup script was cancelled.";
+                        break;
+                    default:
+                        record.ExitSummary = "Pre-backup script failed.";
+                        record.ErrorDetails = "The pre-backup script returned a non-zero exit code.";
+                        break;
+                }
+                OnOutputLine?.Invoke($"[PRE-SCRIPT] {record.ExitSummary}");
                 return record;
             }
         }
@@ -170,11 +185,20 @@ public class RoboCopyRunner
 
         using var process = new Process { StartInfo = startInfo };
 
+        // M5 gate (M-3): both handlers run on threadpool threads and can fire concurrently,
+        // and the L3 trim's Remove() is a new mutator on the thread-unsafe StringBuilder.
+        // Every buffer mutation happens under one lock; OnOutputLine fires OUTSIDE the lock
+        // (a subscriber may marshal to the UI thread, and holding the lock across that could
+        // deadlock against the read below).
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data != null)
             {
-                logBuffer.AppendLine(e.Data);
+                lock (logBuffer)
+                {
+                    logBuffer.AppendLine(e.Data);
+                    TrimLogBuffer(logBuffer);
+                }
                 OnOutputLine?.Invoke(e.Data);
             }
         };
@@ -183,7 +207,11 @@ public class RoboCopyRunner
         {
             if (e.Data != null)
             {
-                logBuffer.AppendLine($"[STDERR] {e.Data}");
+                lock (logBuffer)
+                {
+                    logBuffer.AppendLine($"[STDERR] {e.Data}");
+                    TrimLogBuffer(logBuffer);
+                }
                 OnOutputLine?.Invoke($"[STDERR] {e.Data}");
             }
         };
@@ -195,6 +223,7 @@ public class RoboCopyRunner
             process.BeginErrorReadLine();
 
             await process.WaitForExitAsync(cancellationToken);
+            process.WaitForExit(); // synchronous drain: guarantees the output handlers have completed before the buffer is read
 
             record.EndTime = DateTime.UtcNow;
             record.DurationSeconds = (record.EndTime - record.StartTime).TotalSeconds;
@@ -205,7 +234,8 @@ public class RoboCopyRunner
             record.ExitSummary = summary;
 
             // Parse detailed statistics from the captured log output
-            var fullLog = logBuffer.ToString();
+            string fullLog;
+            lock (logBuffer) { fullLog = logBuffer.ToString(); }
             var stats = LogParser.ParseSummary(fullLog);
             record.FilesCopied = stats.CopiedFiles;
             record.FilesTotal = stats.TotalFiles;
@@ -245,33 +275,97 @@ public class RoboCopyRunner
         if (!string.IsNullOrWhiteSpace(job.PostBackupScript) && record.Status != JobStatus.Failed)
         {
             OnOutputLine?.Invoke($"[POST-SCRIPT] Executing post-backup script: {job.PostBackupScript}");
-            await ExecuteScriptAsync(job.PostBackupScript, cancellationToken);
+            // M2: the backup copy has already succeeded, so a post-script problem is a
+            // WARNING, never a job failure. Log it truthfully (fail / timeout / cancel) and
+            // append to the summary so it persists in run history.
+            var postOutcome = await ExecuteScriptAsync(job.PostBackupScript, job.ScriptTimeoutSeconds, cancellationToken);
+            if (postOutcome != ScriptOutcome.Success)
+            {
+                var detail = postOutcome switch
+                {
+                    ScriptOutcome.TimedOut => $"timed out after {job.ScriptTimeoutSeconds}s and was terminated",
+                    ScriptOutcome.Cancelled => "was cancelled",
+                    _ => "returned a non-zero exit code"
+                };
+                record.ExitSummary += $"\nPost-backup script {detail}.";
+                OnOutputLine?.Invoke($"[POST-SCRIPT] WARNING: post-backup script {detail}.");
+            }
         }
 
         return record;
     }
 
-    private static async Task<bool> ExecuteScriptAsync(string scriptPath, CancellationToken cancellationToken)
+    /// <summary>L3: cap for the in-memory robocopy log buffer (10 MB of characters).</summary>
+    internal const int MaxLogBufferChars = 10 * 1024 * 1024; // 10 MB
+
+    /// <summary>
+    /// L3: caps the in-memory log buffer. Verbose /V output on a huge backup can grow
+    /// this without bound during a run. LogParser only needs the trailing summary rows
+    /// (robocopy's own /TEE /LOG+ persists the full output to logFilePath independently),
+    /// so once over the cap we drop the oldest lines and keep the tail. Trim to half the
+    /// cap so we do not re-scan on every subsequent append. Extracted from the former
+    /// local function (logic unchanged) so it can be unit-tested.
+    /// </summary>
+    internal static void TrimLogBuffer(StringBuilder logBuffer)
     {
+        if (logBuffer.Length <= MaxLogBufferChars) return;
+        var keepFrom = logBuffer.Length - (MaxLogBufferChars / 2);
+        var slice = logBuffer.ToString(keepFrom, logBuffer.Length - keepFrom);
+        var newline = slice.IndexOf('\n');
+        var dropChars = newline >= 0 ? keepFrom + newline + 1 : keepFrom;
+        logBuffer.Remove(0, dropChars);
+    }
+
+    internal static async Task<ScriptOutcome> ExecuteScriptAsync(
+        string scriptPath,
+        int timeoutSeconds,
+        CancellationToken cancellationToken)
+    {
+        var isPowerShell = scriptPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase);
+        var psi = new ProcessStartInfo
+        {
+            FileName = isPowerShell ? "powershell.exe" : "cmd.exe",
+            Arguments = isPowerShell ? $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"" : $"/c \"{scriptPath}\"",
+            CreateNoWindow = true,
+            UseShellExecute = false
+        };
+
+        Process? proc = null;
         try
         {
-            var isPowerShell = scriptPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase);
-            var psi = new ProcessStartInfo
-            {
-                FileName = isPowerShell ? "powershell.exe" : "cmd.exe",
-                Arguments = isPowerShell ? $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"" : $"/c \"{scriptPath}\"",
-                CreateNoWindow = true,
-                UseShellExecute = false
-            };
+            proc = Process.Start(psi);
+            if (proc == null) return ScriptOutcome.Failed;
 
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            await proc.WaitForExitAsync(cancellationToken);
-            return proc.ExitCode == 0;
+            // M2: arm a per-script timeout linked with the caller's cancellation token so a
+            // hung script cannot block the job forever, while still distinguishing a user
+            // cancel from a timeout. timeoutSeconds <= 0 disables the timeout.
+            using var timeoutCts = new CancellationTokenSource();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+            if (timeoutSeconds > 0)
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+            await proc.WaitForExitAsync(linked.Token);
+            return proc.ExitCode == 0 ? ScriptOutcome.Success : ScriptOutcome.Failed;
+        }
+        catch (OperationCanceledException)
+        {
+            // Either the user cancelled or the script timed out. Kill the whole tree either
+            // way (scripts spawn children via cmd.exe / powershell.exe) so nothing outlives
+            // the job, then report which it was.
+            var userCancelled = cancellationToken.IsCancellationRequested;
+            try { if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* best effort */ }
+            return userCancelled ? ScriptOutcome.Cancelled : ScriptOutcome.TimedOut;
         }
         catch
         {
-            return false;
+            try { if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* best effort */ }
+            return ScriptOutcome.Failed;
+        }
+        finally
+        {
+            proc?.Dispose();
         }
     }
+
+    internal enum ScriptOutcome { Success, Failed, TimedOut, Cancelled }
 }

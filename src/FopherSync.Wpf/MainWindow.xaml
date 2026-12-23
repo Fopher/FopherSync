@@ -288,12 +288,19 @@
                             <RadioButton x:Name="RdoUseGlobalRetention" GroupName="JobRetention" Content="Use the global default number of backups to keep" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                 <RadioButton x:Name="RdoCustomRetention" GroupName="JobRetention" Content="Keep this many for this job:" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,8,0" />
-                                <TextBox x:Name="EdtJobRetentionCount" Text="5" Width="50" Height="28" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+                                <TextBox x:Name="EdtJobRetentionCount" Text="0" Width="50" Height="28" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
                             </StackPanel>
                             <TextBlock Text="Note: each run first copies the existing backup, so you need roughly (N + 1) times the backup size free at the destination, and runs take longer. The oldest archives beyond N are deleted automatically." Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
                         </StackPanel>
                         <Border Height="10" />
 
+                        <!-- M2: per-job script-hook timeout -->
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="Script timeout (seconds):" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,8,0" />
+                            <TextBox x:Name="EdtJobScriptTimeout" Text="600" Width="60" Height="28" VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                     ToolTip="How long a pre- or post-backup script may run before it is terminated and its whole process tree is killed. Set 0 for no timeout." />
+                        </StackPanel>
+                        <TextBlock Text="Applied to the pre- and post-backup script hooks. A hung script is stopped at this limit so it cannot block the job." Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
 
                         <!-- Schedule Inclusion -->
                         <TextBlock Text="Automated Schedule Inclusion" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,8" />

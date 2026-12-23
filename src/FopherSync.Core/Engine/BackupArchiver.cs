@@ -17,7 +17,12 @@ public static class BackupArchiver
     public static int ResolveRetention(BackupJob job, int globalDefault)
     {
         var n = job.UseGlobalRetention ? globalDefault : job.RetentionCount;
-        return Math.Max(0, n);
+        // M1: an iterative backup must always keep at least one archive. With retention
+        // resolving to 0 and KeepIterations on, Prune's Skip(0) would delete EVERY archive
+        // including the one just created this run. The clamp makes that path unreachable.
+        // Model defaults stay 0 (AppSettings.DefaultArchiveRetentionCount / BackupJob.
+        // RetentionCount) - the clamp only protects a job that opted into iterations.
+        return job.KeepIterations ? Math.Max(1, n) : Math.Max(0, n);
     }
 
     private static string TrimPath(string path) =>
@@ -176,10 +181,21 @@ public static class BackupArchiver
             return;
         }
 
-        // Newest first: by date, then by suffix (time-stamped same-day archives sort after the plain one's date)
+        // Newest first: by date, then by time suffix, then by iteration counter.
+        // M6: the iteration counter must compare NUMERICALLY. Ordinal string sort placed
+        // "_103045_10" before "_103045_2" ('1' < '2'), so with 10+ same-day archives the
+        // prune could delete the NEWEST iteration instead of the oldest. The time portion
+        // (HHmm/HHmmss, zero-padded fixed width) is safe to compare ordinally; only the
+        // trailing iteration counter needs numeric parsing.
         var ordered = archives
-            .OrderByDescending(a => a.Date)
-            .ThenByDescending(a => a.Suffix, StringComparer.Ordinal)
+            .Select(a =>
+            {
+                var (time, iteration) = ParseArchiveSuffix(a.Suffix);
+                return (a.Path, a.Date, Time: time, Iteration: iteration);
+            })
+            .OrderByDescending(x => x.Date)
+            .ThenByDescending(x => x.Time, StringComparer.Ordinal)
+            .ThenByDescending(x => x.Iteration)
             .ToList();
 
         foreach (var old in ordered.Skip(keepCount))
@@ -187,6 +203,29 @@ public static class BackupArchiver
             log?.Invoke($"[ARCHIVE] Removing old archive (keeping {keepCount}): {old.Path}");
             TryDelete(old.Path, log);
         }
+    }
+
+    /// <summary>
+    /// Splits an archive folder's time suffix into its time part and iteration counter.
+    /// Suffix shapes (leading underscore included, as captured by the Prune regex):
+    /// "" (plain date), "_HHmm", "_HHmmss", or "_HHmmss_i". Returns (time, iteration);
+    /// iteration is 0 when absent. The time part is compared ordinally by the caller; the
+    /// iteration is parsed to an int so "_10" correctly ranks after "_2" (M6).
+    /// </summary>
+    private static (string Time, int Iteration) ParseArchiveSuffix(string suffix)
+    {
+        if (string.IsNullOrEmpty(suffix))
+            return (string.Empty, 0);
+
+        var body = suffix.TrimStart('_');
+        var split = body.IndexOf('_');
+        if (split < 0)
+            return (body, 0); // _HHmm or _HHmmss, no iteration counter
+
+        var time = body.Substring(0, split);
+        var iterText = body.Substring(split + 1);
+        var iteration = int.TryParse(iterText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+        return (time, iteration);
     }
 
     private static void TryDelete(string path, Action<string>? log)
