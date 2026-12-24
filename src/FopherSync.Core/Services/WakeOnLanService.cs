@@ -85,7 +85,7 @@ public static class WakeOnLanService
             var isOnline = await PingHostAsync(hostOrIp, 1500);
             if (isOnline)
             {
-                logCallback?.Invoke($"[WoL] Server '{hostOrIp}' responded online in {sw.Elapsed.TotalSeconds:F1}s!");
+                logCallback?.Invoke($"[WoL] Server '{hostOrIp}' responded online in {sw.Elapsed.TotalSeconds:F1}s.");
                 logCallback?.Invoke($"[WoL] Allowing 10s stabilization buffer for mechanical drives to spin up and SMB shares to mount...");
                 await Task.Delay(10000);
                 return true;
@@ -245,7 +245,7 @@ public static class WakeOnLanService
 
                         if (proc.ExitCode == 0 || stdout.Contains("suspended", StringComparison.OrdinalIgnoreCase) || stdout.Contains("hibernated", StringComparison.OrdinalIgnoreCase))
                         {
-                            var successMsg = $"Successfully delivered sleep signal to '\\\\{target}' via Sysinternals!";
+                            var successMsg = $"Successfully delivered sleep signal to '\\\\{target}' via Sysinternals.";
                             logCallback?.Invoke($"[REMOTE SLEEP] {successMsg}");
                             return (true, successMsg);
                         }
@@ -263,7 +263,12 @@ public static class WakeOnLanService
             // via Win32_Process; the child reads $env: references instead.
             var credPart = BuildWinRmCredentialPart(username, password);
             var credArg = !string.IsNullOrWhiteSpace(username) ? "-Credential $cred " : "";
-            var psCmd = $"{credPart}Invoke-Command -ComputerName '{target}' {credArg}-ScriptBlock {{ (Add-Type -MemberDefinition '[DllImport(\"powrprof.dll\")] public static extern bool SetSuspendState(bool h, bool f, bool d);' -Name 'P' -Namespace 'W' -PassThru)::SetSuspendState($false, $true, $false) }}";
+            // M9/(34): the inner quotes around powrprof.dll must reach the child as \"
+            // (backslash-escaped). A bare " inside the outer -Command "..." region is
+            // consumed by powershell.exe's command-line parsing, which corrupted the
+            // MemberDefinition into [DllImport(powrprof.dll)] and made Add-Type fail on
+            // the remote host (empirically reproduced 2026-12-23, probes 1-3).
+            var psCmd = $"{credPart}Invoke-Command -ComputerName '{target}' {credArg}-ScriptBlock {{ (Add-Type -MemberDefinition '[DllImport(\\\"powrprof.dll\\\")] public static extern bool SetSuspendState(bool h, bool f, bool d);' -Name 'P' -Namespace 'W' -PassThru)::SetSuspendState($false, $true, $false) }}";
 
             var defaultPsi = new ProcessStartInfo
             {
@@ -323,7 +328,10 @@ public static class WakeOnLanService
     public static async Task<(bool Success, string Message)> ConfigureTrustedHostsAsync(string hostName)
     {
         var target = string.IsNullOrWhiteSpace(hostName) ? "FMC-SERVER" : hostName.Trim();
-        var script = $"$h='{target}'; Start-Service WinRM -ErrorAction SilentlyContinue; $cur = (Get-Item WSMan:\\localhost\\Client\\TrustedHosts -ErrorAction SilentlyContinue).Value; if ([string]::IsNullOrWhiteSpace($cur)) {{ Set-Item WSMan:\\localhost\\Client\\TrustedHosts -Value $h -Force }} elseif ($cur -notmatch [regex]::Escape($h)) {{ Set-Item WSMan:\\localhost\\Client\\TrustedHosts -Value \"$cur,$h\" -Force }}";
+        // M9/(34): same quote-corruption class as the sleep fallback - a bare " inside
+        // the outer -Command region is consumed by powershell.exe's parsing, so build
+        // the comma-joined value without any quotes inside the script.
+        var script = $"$h='{target}'; Start-Service WinRM -ErrorAction SilentlyContinue; $cur = (Get-Item WSMan:\\localhost\\Client\\TrustedHosts -ErrorAction SilentlyContinue).Value; if ([string]::IsNullOrWhiteSpace($cur)) {{ Set-Item WSMan:\\localhost\\Client\\TrustedHosts -Value $h -Force }} elseif ($cur -notmatch [regex]::Escape($h)) {{ Set-Item WSMan:\\localhost\\Client\\TrustedHosts -Value ($cur + ',' + $h) -Force }}";
 
         try
         {
@@ -453,7 +461,7 @@ public static class WakeOnLanService
 
                 if (proc.ExitCode == 0 && stdout.Contains(target, StringComparison.OrdinalIgnoreCase))
                 {
-                    return (true, $"Verified communication with '{stdout}'. Trust and credentials confirmed!");
+                    return (true, $"Verified communication with '{stdout}'. Trust and credentials confirmed.");
                 }
 
                 var errMsg = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;

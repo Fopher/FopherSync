@@ -250,9 +250,9 @@
                         <!-- Backup Mode Picker -->
                         <TextBlock Text="Backup Mode" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
                         <ComboBox x:Name="CmbBackupMode" SelectionChanged="OnBackupModeSelectionChanged" Margin="0,0,0,8" Height="36" Background="{DynamicResource BgDarkBrush}" Foreground="{DynamicResource TextPrimaryBrush}">
-                            <ComboBoxItem Content="🛡️ Incremental (/E /XO) — Safe Default: Never deletes anything from either side" IsSelected="True" />
-                            <ComboBoxItem Content="⚠️ Mirror (/MIR) — Exact clone: Purges destination files missing from source" />
-                            <ComboBoxItem Content="📦 Move (/MOVE) — Moves files: Deletes from source after copying" />
+                            <ComboBoxItem Content="🛡️ Incremental (/E /XO) - Safe Default: Never deletes anything from either side" IsSelected="True" />
+                            <ComboBoxItem Content="⚠️ Mirror (/MIR) - Exact clone: Purges destination files missing from source" />
+                            <ComboBoxItem Content="📦 Move (/MOVE) - Moves files: Deletes from source after copying" />
                         </ComboBox>
 
                         <!-- Warning banner for Mirror/Move -->
@@ -264,7 +264,7 @@
                         <TextBlock Text="Safety &amp; Protection Rails" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,8" />
                         <CheckBox x:Name="ChkAbortIfSourceEmpty" Content="Abort immediately if source is empty or unmounted (Prevents accidental destination wipe)" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
                         <CheckBox x:Name="ChkPreserveSecurityPermissions"
-                                  Content="🔒 Backup Mode &amp; Preserve NTFS Permissions (/B /COPY:DATS /SECFIX) — copies ACL-locked files without losing their lock"
+                                  Content="🔒 Backup Mode &amp; Preserve NTFS Permissions (/B /COPY:DATS /SECFIX) - copies ACL-locked files without losing their lock"
                                   Checked="OnPreserveSecurityChanged" Unchecked="OnPreserveSecurityChanged"
                                   Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
                         <Border x:Name="BdrPreserveSecurityInfo" Visibility="Collapsed"
@@ -294,13 +294,15 @@
                         </StackPanel>
                         <Border Height="10" />
 
-                        <!-- M2: per-job script-hook timeout -->
+                        <!-- M2: per-job script-hook timeout; M9/(9): section heading added so every editor group has one -->
+                        <TextBlock Text="Script Hooks" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,8" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBlock Text="Script timeout (seconds):" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,8,0" />
+                            <TextBlock Text="Script timeout (seconds):" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,8,0"
+                                       ToolTip="How long a pre- or post-backup script may run before it is terminated and its whole process tree is killed. Set 0 for no timeout; the script then runs until it finishes or you cancel the job." />
                             <TextBox x:Name="EdtJobScriptTimeout" Text="600" Width="60" Height="28" VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
-                                     ToolTip="How long a pre- or post-backup script may run before it is terminated and its whole process tree is killed. Set 0 for no timeout." />
+                                     ToolTip="How long a pre- or post-backup script may run before it is terminated and its whole process tree is killed. Set 0 for no timeout; the script then runs until it finishes or you cancel the job." />
                         </StackPanel>
-                        <TextBlock Text="Applied to the pre- and post-backup script hooks. A hung script is stopped at this limit so it cannot block the job." Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
+                        <TextBlock Text="Applied to the pre- and post-backup script hooks. A hung script is stopped at this limit so it cannot block the job." Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" />
 
                         <!-- Schedule Inclusion -->
                         <TextBlock Text="Automated Schedule Inclusion" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,8" />

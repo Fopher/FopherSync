@@ -12,6 +12,7 @@
   - **Root & Collision Protection:** Blocks running if source equals destination or targets drive roots (e.g. `C:\`).
   - **What-If Simulation Mode:** Runs RoboCopy with `/L` to preview exactly what would be copied without modifying any files.
   - **Double Confirmation:** Explicit prompts before running any destructive modes (`/MIR` or `/MOVE`).
+  - **Known Limitation:** Junctions and symlinks inside the source folder are followed like ordinary files, so they can reference locations outside the folder you picked. The rails validate paths, not link targets.
 - **Sleep & Wake-up Catchup:**
   - Integrates with native Windows Task Scheduler with `StartWhenAvailable = true`.
   - If a 2:00 AM backup is missed because your computer was asleep, it triggers automatically as soon as you wake it up.
@@ -134,12 +135,12 @@ If you need to wipe leftovers immediately or performed an uninstallation without
 
 ### Using Public ntfy.sh
 1. Install the free **ntfy** app on your phone ([Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy) or [F-Droid](https://f-droid.org/packages/io.heckel.ntfy/)).
-2. Pick a unique, unguessable topic name in FopherSync (e.g. `backup-john-8291`).
+2. Pick a unique, unguessable topic name in FopherSync (e.g. `quiet-river-9317`).
 3. In the ntfy app on your phone, tap **+** and subscribe to that same topic name.
-4. Click **Send Test Push** in FopherSync Settings — your phone will chime instantly!
+4. Click **Send Test Push** in FopherSync Settings; your phone will chime instantly.
 
 ### Using Self-Hosted ntfy / Custom Domain (e.g. ntfy.fopher.net)
 1. In FopherSync Settings, enter your custom **Server URL** (e.g. `https://ntfy.fopher.net`).
 2. If your server enforces access control (`deny-all`), enter your bot/user API token (`tk_...`) into the **Access Token** field.
 3. In your phone's ntfy app Settings, set **Default server** to your custom domain and log into your account before subscribing to your topic.
-4. Click **Send Test Push** to verify the end-to-end authenticated flow!
+4. Click **Send Test Push** to verify the end-to-end authenticated flow.

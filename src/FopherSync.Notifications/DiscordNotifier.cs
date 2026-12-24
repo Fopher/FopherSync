@@ -32,7 +32,7 @@ public class DiscordNotifier : INotifier
 
         var embed = new
         {
-            title = $"{statusText} — {payload.JobName}",
+            title = $"{statusText} - {payload.JobName}",
             description = payload.Summary,
             color = color,
             fields = new[]
@@ -81,7 +81,7 @@ public class DiscordNotifier : INotifier
         {
             JobName = "Test Notification",
             Status = JobStatus.Success,
-            Summary = "Your Discord webhook is linked and working with FopherSync!",
+            Summary = "Your Discord webhook is linked and working with FopherSync.",
             Timestamp = DateTime.UtcNow,
             DurationSeconds = 0.5,
             FilesCopied = 1,

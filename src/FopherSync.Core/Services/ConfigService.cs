@@ -195,7 +195,7 @@ public class ConfigService
                 && !settings.Notifications.SmtpAllowInsecure)
             {
                 _loadWarnings.Add("Email alerts will be refused: TLS encryption is off and the 'Allow insecure' opt-in is not enabled. " +
-                    "Turn TLS on in Settings, or enable the opt-in for a trusted local relay that cannot do TLS.");
+                    "Turn on 'Use TLS encryption' in Settings, or enable the opt-in for a trusted local relay that cannot do TLS.");
             }
 
             // One-time migration: re-save so the disk copy gets DPAPI-protected.

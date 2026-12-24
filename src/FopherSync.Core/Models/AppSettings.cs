@@ -16,7 +16,8 @@ public class AppSettings
     public bool ScheduleEnabled { get; set; } = true;
     public TimeSpan ScheduledTime { get; set; } = new TimeSpan(2, 0, 0); // 02:00 AM
     public bool WakeToRun { get; set; } = true; // Wake PC from sleep at scheduled time
-    public bool CatchupIfMissed { get; set; } = true; // Run immediately upon wake-up if missed
+    // L2: global CatchupIfMissed removed - dead after the H4 clamp (StartWhenAvailable
+    // is always true per the AGENTS.md invariant); the M4 checkbox removal was its last UI.
     public bool SleepAfterComplete { get; set; } = false; // Put PC to sleep when all jobs finish
     public bool PreventSleepBetweenHours { get; set; } = false; // Never automatically put to sleep between certain hours
     public TimeSpan PreventSleepStart { get; set; } = new TimeSpan(8, 0, 0); // Default: 08:00 AM

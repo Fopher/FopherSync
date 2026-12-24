@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using FopherSync.Core.Models;
 
@@ -23,6 +24,25 @@ public class JobHistoryDatabase
 
         InitializeDatabase();
     }
+
+    // L4: stored timestamps are ALWAYS UTC. "o" only appends the "Z" marker when the
+    // value's Kind is Utc; a Local value would instead carry a "-05:00"-style offset,
+    // breaking the fixed-width lexicographic ordering that PruneOldRecords and the
+    // $Since filter compare StartTime against. Normalize every Kind to UTC first.
+    private static string FormatStoredTime(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value.ToString("o", CultureInfo.InvariantCulture),
+        DateTimeKind.Local => value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc).ToString("o", CultureInfo.InvariantCulture)
+    };
+
+    // L4: parse stored timestamps with RoundtripKind so the trailing "Z" restores
+    // DateTimeKind.Utc (a plain DateTime.Parse would silently convert to local time
+    // and return Kind=Local). Every writer in this codebase uses DateTime.UtcNow, so
+    // all rows carry "Z"; a hypothetical Kind-less string stays Unspecified and
+    // TimeZoneHelper already treats that defensively as UTC.
+    private static DateTime ParseStoredTime(string raw) =>
+        DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
 
     private void InitializeDatabase()
     {
@@ -64,12 +84,13 @@ public class JobHistoryDatabase
 
     /// <summary>
     /// L3: deletes run-history records older than <see cref="RetentionDays"/> days.
-    /// StartTime is stored as an ISO-8601 UTC ("o") string, so a lexicographic cutoff
-    /// comparison is chronologically correct for the fixed-width UTC format.
+    /// StartTime is stored as an ISO-8601 UTC string with a "Z" marker ("o" format via
+    /// FormatStoredTime), so a lexicographic cutoff comparison is chronologically
+    /// correct for the fixed-width UTC format.
     /// </summary>
     private void PruneOldRecords(SqliteConnection conn)
     {
-        var cutoff = DateTime.UtcNow.AddDays(-RetentionDays).ToString("o");
+        var cutoff = FormatStoredTime(DateTime.UtcNow.AddDays(-RetentionDays));
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM RunHistory WHERE StartTime < $Cutoff;";
         cmd.Parameters.AddWithValue("$Cutoff", cutoff);
@@ -96,8 +117,8 @@ public class JobHistoryDatabase
 
         cmd.Parameters.AddWithValue("$JobId", record.JobId);
         cmd.Parameters.AddWithValue("$JobName", record.JobName);
-        cmd.Parameters.AddWithValue("$StartTime", record.StartTime.ToString("o"));
-        cmd.Parameters.AddWithValue("$EndTime", record.EndTime.ToString("o"));
+        cmd.Parameters.AddWithValue("$StartTime", FormatStoredTime(record.StartTime));
+        cmd.Parameters.AddWithValue("$EndTime", FormatStoredTime(record.EndTime));
         cmd.Parameters.AddWithValue("$DurationSeconds", record.DurationSeconds);
         cmd.Parameters.AddWithValue("$Status", (int)record.Status);
         cmd.Parameters.AddWithValue("$ExitCode", record.ExitCode);
@@ -137,7 +158,9 @@ public class JobHistoryDatabase
         if (since.HasValue)
         {
             conditions.Add("StartTime >= $Since");
-            cmd.Parameters.AddWithValue("$Since", since.Value.ToString("o"));
+            // L4: callers may pass local wall time (e.g. MainWindow's 7-day filter uses
+            // DateTime.Now); normalize to the stored UTC "Z" form before comparing.
+            cmd.Parameters.AddWithValue("$Since", FormatStoredTime(since.Value));
         }
 
         var whereClause = conditions.Count > 0 ? "WHERE " + string.Join(" AND ", conditions) : "";
@@ -161,8 +184,8 @@ public class JobHistoryDatabase
                 Id = reader.GetInt64(0),
                 JobId = reader.GetString(1),
                 JobName = reader.GetString(2),
-                StartTime = DateTime.Parse(reader.GetString(3)),
-                EndTime = DateTime.Parse(reader.GetString(4)),
+                StartTime = ParseStoredTime(reader.GetString(3)),
+                EndTime = ParseStoredTime(reader.GetString(4)),
                 DurationSeconds = reader.GetDouble(5),
                 Status = (JobStatus)reader.GetInt32(6),
                 ExitCode = reader.GetInt32(7),

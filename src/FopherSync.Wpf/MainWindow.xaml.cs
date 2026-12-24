@@ -97,8 +97,8 @@ public partial class MainWindow : Window
         MessageBox.Show(
             "FopherSync could not load part of your configuration:\n\n" +
             string.Join("\n\n", warnings) +
-            "\n\nNothing was overwritten. Recover the quarantined file if you need it, " +
-            "or start fresh and save your settings again.",
+            "\n\nNothing was overwritten. If a quarantined file is listed above, you can recover it. " +
+            "Otherwise the original file is still in place; you can start fresh and save your settings again.",
             "Configuration Warning",
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
@@ -111,16 +111,36 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowSchedulerWarnings()
     {
-        var warnings = _schedulerService.DrainWarnings();
-        if (warnings.Count == 0) return;
+        ShowSchedulerSyncOutcome("The master scheduled task was synced",
+            _schedulerService.DrainWarnings(), _schedulerService.DrainNotices());
+    }
 
-        MessageBox.Show(
-            "The master scheduled task was synced, but some parts could not be fully applied:\n\n" +
-            string.Join("\n\n", warnings) +
-            "\n\nThe task will still run at its scheduled time.",
-            "Scheduler Warning",
-            MessageBoxButton.OK,
-            MessageBoxImage.Warning);
+    /// <summary>
+    /// M9/(5): surfaces the outcome of a scheduler sync. Warnings keep the failure
+    /// framing; housekeeping successes (e.g. "Removed duplicate...") travel in a
+    /// separate notices channel, appended under their own heading when warnings
+    /// exist or shown in an information dialog when there is nothing to warn about.
+    /// </summary>
+    private void ShowSchedulerSyncOutcome(string syncedWhat, IReadOnlyList<string> warnings, IReadOnlyList<string> notices)
+    {
+        if (warnings.Count == 0 && notices.Count == 0) return;
+
+        if (warnings.Count > 0)
+        {
+            var body = $"{syncedWhat}, but some parts could not be fully applied:\n\n" +
+                string.Join("\n\n", warnings);
+            if (notices.Count > 0)
+                body += "\n\nHousekeeping notes:\n\n" + string.Join("\n\n", notices);
+            body += "\n\nThe task will still run at its scheduled time.";
+            MessageBox.Show(body, "Scheduler Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        else
+        {
+            MessageBox.Show(
+                $"{syncedWhat}.\n\n" + string.Join("\n\n", notices) +
+                "\n\nThe task will still run at its scheduled time.",
+                "Scheduler Sync Notes", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
     }
 
     private void RefreshDashboard()
@@ -417,10 +437,17 @@ public partial class MainWindow : Window
 
             var dispatcher = new NotificationDispatcher(_settings.Notifications);
             var notifyResults = await dispatcher.DispatchAsync(record);
-            // M6: surface notification failures in the GUI console (previously 100% silent). Failures only.
+            // M6: surface notification failures in the GUI console (previously 100% silent).
+            // M9/(27): a successful SMTP send that went out WITHOUT TLS (allow-insecure
+            // opt-in) carries the InsecureSendMarker; log an audit line so the state
+            // leaves a trace in the console.
             foreach (var r in notifyResults)
+            {
                 if (!r.Success)
                     AppendConsoleLine($"[NOTIFY] {r.Channel}: {r.Message}");
+                else if (r.Message.Contains(SmtpNotifier.InsecureSendMarker, StringComparison.Ordinal))
+                    AppendConsoleLine($"[NOTIFY] {r.Channel}: alert sent without TLS (insecure opt-in). Enable TLS in notification settings if the server supports it.");
+            }
         }
 
         RefreshDashboard();
@@ -699,7 +726,9 @@ public partial class MainWindow : Window
         RdoUseGlobalRetention.IsChecked = job.UseGlobalRetention;
         RdoCustomRetention.IsChecked = !job.UseGlobalRetention;
         EdtJobRetentionCount.Text = Math.Max(0, job.RetentionCount).ToString();
-        EdtJobScriptTimeout.Text = job.ScriptTimeoutSeconds.ToString();
+        // M9/(25): mirror the RetentionCount normalization above so a hand-edited
+        // negative value does not display raw.
+        EdtJobScriptTimeout.Text = Math.Max(0, job.ScriptTimeoutSeconds).ToString();
         PanelIterationOptions.Visibility = job.KeepIterations ? Visibility.Visible : Visibility.Collapsed;
         BdrDestructiveWarning.Visibility = (job.Mode == BackupMode.Mirror || job.Mode == BackupMode.Move) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -825,10 +854,26 @@ public partial class MainWindow : Window
         _currentEditingJob.IsScheduled = ChkEnableSchedule.IsChecked == true;
         _currentEditingJob.KeepIterations = ChkKeepIterations.IsChecked == true;
         _currentEditingJob.UseGlobalRetention = RdoUseGlobalRetention.IsChecked == true;
+        // M9/(11): write the clamped (or kept-previous) value back into the field so
+        // the editor shows what was actually saved instead of silently disagreeing.
         if (int.TryParse(EdtJobRetentionCount.Text.Trim(), out var jobRetention))
+        {
             _currentEditingJob.RetentionCount = Math.Clamp(jobRetention, 0, 999);
+            EdtJobRetentionCount.Text = _currentEditingJob.RetentionCount.ToString();
+        }
+        else
+        {
+            EdtJobRetentionCount.Text = _currentEditingJob.RetentionCount.ToString();
+        }
         if (int.TryParse(EdtJobScriptTimeout.Text.Trim(), out var scriptTimeout))
+        {
             _currentEditingJob.ScriptTimeoutSeconds = Math.Clamp(scriptTimeout, 0, 86400);
+            EdtJobScriptTimeout.Text = _currentEditingJob.ScriptTimeoutSeconds.ToString();
+        }
+        else
+        {
+            EdtJobScriptTimeout.Text = _currentEditingJob.ScriptTimeoutSeconds.ToString();
+        }
 
         if (!_jobs.Any(j => j.Id == _currentEditingJob.Id))
             _jobs.Add(_currentEditingJob);
@@ -846,7 +891,7 @@ public partial class MainWindow : Window
                 if (requiresAdmin && !ElevationHelper.IsElevated())
                 {
                     var restartRes = MessageBox.Show(
-                        "Job saved! However, because a scheduled job uses Backup Mode & NTFS Permissions, the Windows scheduled task must be registered with 'Run with highest privileges'.\n\n" +
+                        "Job saved. However, because a scheduled job uses Backup Mode & NTFS Permissions, the Windows scheduled task must be registered with 'Run with highest privileges'.\n\n" +
                         "Restart FopherSync as Administrator now to update the scheduled task?",
                         "Task Scheduler Elevation Required",
                         MessageBoxButton.YesNo,
@@ -870,7 +915,7 @@ public partial class MainWindow : Window
         }
 
         _historyJobFilterInitialized = false;
-        MessageBox.Show("Backup job saved successfully!", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show("Backup job saved successfully.", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
         ReturnToDashboard();
     }
 
@@ -1147,7 +1192,7 @@ public partial class MainWindow : Window
             int localH12 = localH24 % 12;
             if (localH12 == 0) localH12 = 12;
 
-            TxtSchedPreview.Text = $"(Runs daily at {hStr}:{mStr} {amPm} {tzAbbrev} — {localH12:D2}:{localM:D2} {localAmPm} Local)";
+            TxtSchedPreview.Text = $"(Runs daily at {hStr}:{mStr} {amPm} {tzAbbrev}, {localH12:D2}:{localM:D2} {localAmPm} Local)";
         }
     }
 
@@ -1269,8 +1314,16 @@ public partial class MainWindow : Window
         _settings.MinimizeOnClose = ChkMinimizeOnClose.IsChecked == true;
         _settings.StartMinimizedToTray = ChkStartMinimized.IsChecked == true;
 
+        // M9/(11): write the clamped (or kept-previous) value back, same as the job editor.
         if (int.TryParse(EdtDefaultRetention.Text.Trim(), out var defRetention))
+        {
             _settings.DefaultArchiveRetentionCount = Math.Clamp(defRetention, 0, 999);
+            EdtDefaultRetention.Text = _settings.DefaultArchiveRetentionCount.ToString();
+        }
+        else
+        {
+            EdtDefaultRetention.Text = _settings.DefaultArchiveRetentionCount.ToString();
+        }
 
         string themeMode = "Dark";
         if (ThemeLightRadio?.IsChecked == true) themeMode = "Light";
@@ -1304,7 +1357,7 @@ public partial class MainWindow : Window
                 if (requiresAdmin && !ElevationHelper.IsElevated())
                 {
                     var restartRes = MessageBox.Show(
-                        "Settings saved! However, because a scheduled job uses Backup Mode & NTFS Permissions, updating the Windows scheduled task requires Administrator privileges.\n\n" +
+                        "Settings saved. However, because a scheduled job uses Backup Mode & NTFS Permissions, updating the Windows scheduled task requires Administrator privileges.\n\n" +
                         "Restart FopherSync as Administrator now to sync the scheduled task?",
                         "Task Scheduler Elevation Required",
                         MessageBoxButton.YesNo,
@@ -1330,20 +1383,12 @@ public partial class MainWindow : Window
 
         RefreshDashboard();
         _ = LoadHistoryRunsAsync();
-        MessageBox.Show("Settings saved and master schedule synced with Windows Task Scheduler!", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show("Settings saved and master schedule synced with Windows Task Scheduler.", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
 
-        // H4(i): surface non-fatal scheduler warnings from the sync just performed.
-        var schedulerWarnings = _schedulerService.DrainWarnings();
-        if (schedulerWarnings.Count > 0)
-        {
-            MessageBox.Show(
-                "The scheduled task was updated, but some parts could not be fully applied:\n\n" +
-                string.Join("\n\n", schedulerWarnings) +
-                "\n\nThe task will still run at its scheduled time.",
-                "Scheduler Warning",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-        }
+        // H4(i): surface non-fatal scheduler warnings + housekeeping notices from the
+        // sync just performed (M9/(5): same framing helper as the startup path).
+        ShowSchedulerSyncOutcome("The scheduled task was updated",
+            _schedulerService.DrainWarnings(), _schedulerService.DrainNotices());
     }
 
     private void OnResetNtfyServerUrlClick(object sender, RoutedEventArgs e)
@@ -1543,7 +1588,7 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(host))
             {
                 var isOnline = await WakeOnLanService.PingHostAsync(host, 1500);
-                var status = isOnline ? $"Server '{host}' is ONLINE and responding to network pings!" : $"Wake-on-LAN Magic Packet broadcasted to {mac}.\n\nIf '{host}' was asleep, it should power on shortly.";
+                var status = isOnline ? $"Server '{host}' is ONLINE and responding to network pings." : $"Wake-on-LAN Magic Packet broadcasted to {mac}.\n\nIf '{host}' was asleep, it should power on shortly.";
                 MessageBox.Show(status, "Wake-on-LAN Test", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             else
@@ -1587,26 +1632,41 @@ public partial class MainWindow : Window
                 _settings.RemoteServer.ServerHostName = host;
                 _settings.RemoteServer.ServerUsername = user;
                 _settings.RemoteServer.ServerPassword = pass;
+                var credentialsSaved = true;
                 try
                 {
                     _configService.SaveSettings(_settings);
                 }
                 catch (SecretProtectionException ex)
                 {
+                    credentialsSaved = false;
                     MessageBox.Show(
                         $"Pairing with '{host}' succeeded, but the credentials could not be saved: Windows encryption failed.\n\n" +
                         ex.Message +
-                        "\n\nNothing was written in plain text. Re-enter the credentials once the encryption issue is resolved.",
+                        "\n\nNothing was written to disk. Re-enter the credentials once the encryption issue is resolved.",
                         "Credentials Not Saved",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
                 }
 
-                MessageBox.Show(
-                    $"Successfully paired with '{host}'!\n\n{msg}\n\nRemote sleep commands are now authorized.",
-                    "Server Pairing Successful",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                // M9/(2): the success dialog must not claim authorization when the
+                // credential save just failed; acknowledge it instead.
+                if (credentialsSaved)
+                {
+                    MessageBox.Show(
+                        $"Successfully paired with '{host}'.\n\n{msg}\n\nRemote sleep commands are now authorized.",
+                        "Server Pairing Successful",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+                else
+                {
+                    MessageBox.Show(
+                        $"Successfully paired with '{host}'.\n\n{msg}\n\nThe credentials were not saved (see the warning above), so remote sleep commands are not authorized yet. Re-enter them once the encryption issue is resolved.",
+                        "Server Pairing Incomplete",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
             }
             else
             {

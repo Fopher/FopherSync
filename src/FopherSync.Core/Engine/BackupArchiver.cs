@@ -96,7 +96,23 @@ public static class BackupArchiver
             return true;
         }
 
-        var oldTime = job.LastRunAt?.ToLocalTime() ?? Directory.GetLastWriteTime(dest);
+        // L4/(22): LastRunAt is normally DateTimeKind.Utc (set from record.EndTime, a
+        // DateTime.UtcNow value), but settings round-trips can lose the Kind. ResolveArchivePath
+        // formats the value as-is, so it must be local wall time: Utc converts, Local is a
+        // no-op, and Unspecified is treated as already-local wall time (the only sensible
+        // reading of a Kind-less timestamp that arrived from settings).
+        DateTime oldTime;
+        if (job.LastRunAt is { } lastRun)
+        {
+            oldTime = lastRun.Kind == DateTimeKind.Utc
+                ? lastRun.ToLocalTime()
+                : DateTime.SpecifyKind(lastRun, DateTimeKind.Local);
+        }
+        else
+        {
+            oldTime = Directory.GetLastWriteTime(dest);
+        }
+
         var archivePath = ResolveArchivePath(dest, oldTime);
         log?.Invoke($"[ARCHIVE] Preserving previous backup -> {archivePath}");
 

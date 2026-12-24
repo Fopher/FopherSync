@@ -14,7 +14,8 @@ $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administ
 
 if (-not $isAdmin) {
     # Self-elevate with UAC prompt
-    $scriptPath = $MyInvocation.MyCommand.Definition
+    # M9/(41): $PSCommandPath is the reliable full script path under -File invocation.
+    $scriptPath = $PSCommandPath
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`""
     if ($Silent) { $argList += " -Silent" }
     if ($PurgeUserData) { $argList += " -PurgeUserData" }
@@ -38,9 +39,13 @@ Add-Type -AssemblyName System.Drawing
 # (1) any running robocopy.exe (machine-wide; also catches orphans left by
 # pre-M8 kills) and (2) any H5 job sidecar in %LOCALAPPDATA%\FopherSync\locks
 # whose recorded PID is still alive (stale sidecars from killed processes do
-# not block). An idle FopherSync.exe is NOT blocked here - the terminate step
-# inside Invoke-FopherSyncUninstall handles it, and with this job guard in
-# place no backup child process can survive that kill.
+# not block, unless their PID was recycled - M9/(40)). An idle FopherSync.exe
+# is NOT blocked here - the terminate step inside Invoke-FopherSyncUninstall
+# handles it, and with this job guard in place no backup child process can
+# survive that kill. Note (M9/(42)): under an elevated uninstall by a
+# DIFFERENT Windows account the per-user sidecars are not visible; the
+# machine-wide robocopy check still covers a running backup (same caveat as
+# installer.iss and Setup-Wizard.ps1).
 $backupBusy = $false
 try {
     if (Get-Process -Name "robocopy" -ErrorAction SilentlyContinue) {

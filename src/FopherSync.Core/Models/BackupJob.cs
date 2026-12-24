@@ -14,8 +14,8 @@ public class BackupJob
     public BackupMode Mode { get; set; } = BackupMode.Incremental;
 
     // Safety and Verification
+    // L2: VerifyHashAfterCopy removed - dead config, never read by engine or UI.
     public bool AbortIfSourceEmpty { get; set; } = true;
-    public bool VerifyHashAfterCopy { get; set; } = false;
 
     // Backup Mode & NTFS Permissions (/B /COPY:DATS /SECFIX) - requires Administrator elevation
     public bool PreserveSecurityPermissions { get; set; } = false;
@@ -51,7 +51,9 @@ public class BackupJob
     public List<DayOfWeek> ScheduledDays { get; set; } = new() { DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday };
     public int HourlyInterval { get; set; } = 4;
     public bool WakeToRun { get; set; } = true; // Wake PC from sleep at scheduled time
-    public bool CatchupIfMissed { get; set; } = true; // Run ASAP upon wake-up if scheduled time was missed
+    // L2: per-job CatchupIfMissed removed - never read; StartWhenAvailable is
+    // clamped true by TaskXmlMerger (H4 decision), so a per-job toggle could
+    // never take effect.
     public bool SleepAfterComplete { get; set; } = false; // Put PC to sleep when backup finishes
 
     // Metadata

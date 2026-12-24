@@ -2,6 +2,27 @@ using FopherSync.Core.Models;
 
 namespace FopherSync.Core.Safety;
 
+/// <summary>
+/// Pre-flight safety rails for backup jobs (documented per plan L6). Seven guards
+/// run before RoboCopy starts and throw <see cref="SafetyGuardException"/> on
+/// violation:
+///   1. Source and destination must not be the same path.
+///   2. Destination must not live inside Source (infinite recursion risk).
+///   3. Source must not live inside Destination for Mirror/Move modes.
+///   4. Drive roots are blocked as Mirror/Move destinations.
+///   5. Windows and system directories are protected as destinations.
+///   6. Source must exist on disk (mounted, not disconnected).
+///   7. An empty or inaccessible source aborts the run, so a dropped drive or
+///      share can never mirror-wipe a healthy destination.
+/// Comparisons are case-insensitive and UNC-aware; bare drive letters ("C:") are
+/// normalized to their root so the root-drive guard cannot be bypassed.
+///
+/// Known limitation (documented, not fixed per plan L6): junctions and symlinks
+/// inside the source tree are followed by robocopy /E like ordinary entries, so a
+/// reparse point can reference targets outside the intended subtree. The rails
+/// validate the paths themselves, not reparse-point targets; resolving them is
+/// deferred as real feature work.
+/// </summary>
 public static class PathSafetyValidator
 {
     private static readonly string[] ProtectedSystemFolders =
@@ -98,7 +119,7 @@ public static class PathSafetyValidator
             {
                 throw new SafetyGuardException(
                     "EmptySourceProtection",
-                    $"Source directory '{fullSource}' is completely empty or inaccessible! The backup was halted to prevent wiping destination files.",
+                    $"Source directory '{fullSource}' is completely empty or inaccessible. The backup was halted to prevent wiping destination files.",
                     fullSource);
             }
         }

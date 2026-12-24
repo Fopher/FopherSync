@@ -94,7 +94,7 @@ public class NtfyNotifier : INotifier
         {
             JobName = "Test Connection",
             Status = JobStatus.Success,
-            Summary = "FopherSync push notifications are properly configured!",
+            Summary = "FopherSync push notifications are properly configured.",
             Timestamp = DateTime.UtcNow,
             DurationSeconds = 1.2,
             FilesCopied = 1,

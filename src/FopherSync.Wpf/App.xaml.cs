@@ -255,7 +255,8 @@ public partial class App : Application
         // job metadata, history, or notifications.
         if (record.WasSkipped)
         {
-            AppendScheduledRunLog($"[SKIP] Job '{job.Name}': {record.ExitSummary}");
+            // M9/(6): '[SKIP] '<name>' matches the multi-job path and the [NOTIFY] style.
+            AppendScheduledRunLog($"[SKIP] '{job.Name}': {record.ExitSummary}");
             return;
         }
 
@@ -272,10 +273,16 @@ public partial class App : Application
         // Dispatch notifications (ntfy.sh, Discord, Gmail/SMTP)
         var dispatcher = new NotificationDispatcher(settings.Notifications);
         var notifyResults = await dispatcher.DispatchAsync(record);
-        // M6: surface notification failures in the scheduled-run log (previously 100% silent). Failures only.
+        // M6: surface notification failures in the scheduled-run log (previously 100% silent).
+        // M9/(27): a successful SMTP send that went out WITHOUT TLS (allow-insecure opt-in)
+        // carries the InsecureSendMarker; log an audit line so the state leaves a trace.
         foreach (var r in notifyResults)
+        {
             if (!r.Success)
                 AppendScheduledRunLog($"[NOTIFY] '{job.Name}': {r.Channel} failed - {r.Message}");
+            else if (r.Message.Contains(SmtpNotifier.InsecureSendMarker, StringComparison.Ordinal))
+                AppendScheduledRunLog($"[NOTIFY] '{job.Name}': {r.Channel} sent without TLS (insecure opt-in).");
+        }
 
         // Residual (26): headless runs must stay invisible (AGENTS.md Section 4) - the 60s
         // countdown dialog is replaced by a direct sleep request, logged for auditability.
@@ -312,14 +319,17 @@ public partial class App : Application
         IntPtr processHandle, int processInformationClass,
         ref ProcessBasicInformation processInformation, int processInformationLength, out int returnLength);
 
-    /// <summary>L3: diagnostic logs (crash.log, scheduled_run.log) rotate once they exceed this size.</summary>
+    /// <summary>L3: diagnostic logs (crash.log, scheduled_run.log) rotate once they reach this size.</summary>
     private const long MaxDiagnosticLogBytes = 1024 * 1024; // 1 MB
 
     /// <summary>
-    /// L3: rotates a log file once it exceeds maxBytes by renaming it to "&lt;name&gt;.1"
+    /// L3: rotates a log file once it reaches maxBytes by renaming it to "&lt;name&gt;.1"
     /// (overwriting any previous rotation). Best effort: rotation failures must never
     /// break logging or the run. Called before each append so the crash log and the
     /// headless scheduled-run log cannot grow without bound.
+    /// M9/(19) accepted residual: while a previous ".1" rotation is held open by
+    /// another process, both the delete and the move fail, so the log keeps growing
+    /// until that lock is released. Documented as acceptable best-effort behavior.
     /// </summary>
     private static void RotateLogIfLarge(string path, long maxBytes)
     {
@@ -419,7 +429,7 @@ public partial class App : Application
         var jobsToRun = allJobs.Where(j => j.IsScheduled).ToList();
         if (jobsToRun.Count == 0)
         {
-            Log("No jobs explicitly marked IsScheduled — falling back to ALL jobs.");
+            Log("No jobs explicitly marked IsScheduled; falling back to ALL jobs.");
             jobsToRun = allJobs;
         }
 
@@ -449,6 +459,7 @@ public partial class App : Application
 
         long totalCopied = 0;
         long totalErrors = 0;
+        int skippedCount = 0; // M9/(8): distinguishes "all skipped" from "all up to date"
 
         foreach (var job in jobsToRun)
         {
@@ -459,6 +470,7 @@ public partial class App : Application
             // touching totals, metadata, history, or notifications, and continue the loop.
             if (record.WasSkipped)
             {
+                skippedCount++;
                 Log($"[SKIP] '{job.Name}': {record.ExitSummary}");
                 continue;
             }
@@ -472,10 +484,16 @@ public partial class App : Application
 
             await db.InsertRunRecordAsync(record);
             var notifyResults = await dispatcher.DispatchAsync(record);
-            // M6: surface notification failures in the scheduled-run log (previously 100% silent). Failures only.
+            // M6: surface notification failures in the scheduled-run log (previously 100% silent).
+            // M9/(27): successful-but-insecure SMTP sends carry the InsecureSendMarker;
+            // log an audit line (same treatment as the single-job headless path).
             foreach (var r in notifyResults)
+            {
                 if (!r.Success)
                     Log($"[NOTIFY] '{job.Name}': {r.Channel} failed - {r.Message}");
+                else if (r.Message.Contains(SmtpNotifier.InsecureSendMarker, StringComparison.Ordinal))
+                    Log($"[NOTIFY] '{job.Name}': {r.Channel} sent without TLS (insecure opt-in).");
+            }
 
             Log($"Finished job: '{job.Name}' -> {record.Status} ({record.DurationSeconds:F1}s, {record.FilesCopied} copied)");
         }
@@ -500,9 +518,13 @@ public partial class App : Application
         // countdown dialog is replaced by a direct sleep request, logged for auditability.
         if (PowerService.ShouldRequestHeadlessSleep(settings))
         {
+            // M9/(8): when every job was skipped (lock held by another run), the
+            // "already up to date" claim would be false; say what happened instead.
             var summaryMsg = totalCopied > 0
                 ? $"All scheduled backups completed successfully ({totalCopied:N0} files copied)."
-                : "All scheduled backups completed. Files are already fully up to date (0 new files needed copying).";
+                : skippedCount == jobsToRun.Count
+                    ? "All scheduled jobs were skipped because another run of each job is already in progress. No action is needed."
+                    : "All scheduled backups completed. Files are already fully up to date (0 new files needed copying).";
             Log($"[POWER] Sleep-after-complete: scheduled runs skip the countdown dialog. {summaryMsg} Requesting sleep now.");
             // M7 (@skeptic F2): log the outcome too - see the single-job headless path.
             bool slept = PowerService.Sleep();

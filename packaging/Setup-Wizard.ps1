@@ -11,7 +11,8 @@ param(
 # fail mid-copy. Mirrors the proven relaunch pattern in Uninstall-FopherSync.ps1.
 $wizardIsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $wizardIsAdmin) {
-    $scriptPath = $MyInvocation.MyCommand.Definition
+    # M9/(41): $PSCommandPath is the reliable full script path under -File invocation.
+    $scriptPath = $PSCommandPath
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`""
     if (-not [string]::IsNullOrWhiteSpace($SourceDir)) { $argList += " -SourceDir `"$SourceDir`"" }
 
@@ -31,7 +32,8 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # Determine root and source paths
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+# M9/(41): $PSCommandPath is the reliable full script path under -File invocation.
+$scriptDir = Split-Path -Parent $PSCommandPath
 $projectRoot = Split-Path -Parent $scriptDir
 
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {

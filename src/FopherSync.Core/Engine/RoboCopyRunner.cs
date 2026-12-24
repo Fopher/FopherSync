@@ -51,7 +51,7 @@ public class RoboCopyRunner
             WasDryRun = isDryRun,
             WasSkipped = true,
             Status = JobStatus.Idle,
-            ExitSummary = "Skipped: another run of this job is already in progress. Two backups of the same source and destination would fight over files, so this run was skipped."
+            ExitSummary = "Another run of this job is already in progress. Two backups of the same source and destination would fight over files, so this run was skipped."
         };
     }
 
@@ -106,7 +106,9 @@ public class RoboCopyRunner
         }
 
         // 2. Pre-backup script hook
-        if (!string.IsNullOrWhiteSpace(job.PreBackupScript))
+        // M9/(15): dry-run mode never executes real scripts (a preview must not run
+        // user code); a configured script is acknowledged with a skip line instead.
+        if (!isDryRun && !string.IsNullOrWhiteSpace(job.PreBackupScript))
         {
             OnOutputLine?.Invoke($"[PRE-SCRIPT] Executing pre-backup script: {job.PreBackupScript}");
             // M2: a pre-script that fails, times out, or is cancelled aborts the job (the
@@ -128,12 +130,18 @@ public class RoboCopyRunner
                         break;
                     default:
                         record.ExitSummary = "Pre-backup script failed.";
-                        record.ErrorDetails = "The pre-backup script returned a non-zero exit code.";
+                        // M9/(14): Failed also covers launch failures, so the wording must
+                        // not claim the script definitely ran and exited non-zero.
+                        record.ErrorDetails = "The pre-backup script could not be started or returned a non-zero exit code.";
                         break;
                 }
                 OnOutputLine?.Invoke($"[PRE-SCRIPT] {record.ExitSummary}");
                 return record;
             }
+        }
+        else if (isDryRun && !string.IsNullOrWhiteSpace(job.PreBackupScript))
+        {
+            OnOutputLine?.Invoke("[PRE-SCRIPT] Skipped: dry-run mode does not execute scripts.");
         }
 
         // 2b. Iterative backups: preserve the previous backup before the main sync touches it
@@ -272,7 +280,8 @@ public class RoboCopyRunner
         }
 
         // 4. Post-backup script hook
-        if (!string.IsNullOrWhiteSpace(job.PostBackupScript) && record.Status != JobStatus.Failed)
+        // M9/(15): dry-run mode never executes real scripts (see the pre-script gate).
+        if (!isDryRun && !string.IsNullOrWhiteSpace(job.PostBackupScript) && record.Status != JobStatus.Failed)
         {
             OnOutputLine?.Invoke($"[POST-SCRIPT] Executing post-backup script: {job.PostBackupScript}");
             // M2: the backup copy has already succeeded, so a post-script problem is a
@@ -285,11 +294,20 @@ public class RoboCopyRunner
                 {
                     ScriptOutcome.TimedOut => $"timed out after {job.ScriptTimeoutSeconds}s and was terminated",
                     ScriptOutcome.Cancelled => "was cancelled",
-                    _ => "returned a non-zero exit code"
+                    // M9/(14): Failed also covers launch failures; do not claim the
+                    // script definitely ran and exited non-zero.
+                    _ => "failed or could not be started"
                 };
-                record.ExitSummary += $"\nPost-backup script {detail}.";
+                // M9/(23): ' | ' instead of a raw newline - ExitSummary is bound to a
+                // NoWrap+TextTrimming grid cell and flows into jobs.json; a single-line
+                // separator keeps both renderings predictable.
+                record.ExitSummary += $" | Post-backup script {detail}.";
                 OnOutputLine?.Invoke($"[POST-SCRIPT] WARNING: post-backup script {detail}.");
             }
+        }
+        else if (isDryRun && !string.IsNullOrWhiteSpace(job.PostBackupScript) && record.Status != JobStatus.Failed)
+        {
+            OnOutputLine?.Invoke("[POST-SCRIPT] Skipped: dry-run mode does not execute scripts.");
         }
 
         return record;
@@ -311,7 +329,14 @@ public class RoboCopyRunner
         if (logBuffer.Length <= MaxLogBufferChars) return;
         var keepFrom = logBuffer.Length - (MaxLogBufferChars / 2);
         var slice = logBuffer.ToString(keepFrom, logBuffer.Length - keepFrom);
-        var newline = slice.IndexOf('\n');
+        // M9/(24): bound the boundary search to the first CAP/4 chars of the slice.
+        // Without the bound, one uninterrupted line spanning most of the CAP/2 window
+        // puts the first newline near the buffer's end and leaves almost nothing
+        // behind. Bounded, at least CAP/4 always survives (robocopy lines are bounded
+        // by MAX_PATH ~32KB, so this is defense in depth; the full log is persisted
+        // to disk via /LOG+ regardless).
+        var searchLen = Math.Min(MaxLogBufferChars / 4, slice.Length);
+        var newline = slice.IndexOf('\n', 0, searchLen);
         var dropChars = newline >= 0 ? keepFrom + newline + 1 : keepFrom;
         logBuffer.Remove(0, dropChars);
     }
@@ -333,6 +358,10 @@ public class RoboCopyRunner
         Process? proc = null;
         try
         {
+            // M9/(20): fail fast on an already-cancelled caller token instead of
+            // launching a process only to kill it immediately. The throw lands in the
+            // cancellation handler below (proc is still null, nothing to kill).
+            cancellationToken.ThrowIfCancellationRequested();
             proc = Process.Start(psi);
             if (proc == null) return ScriptOutcome.Failed;
 
@@ -353,11 +382,16 @@ public class RoboCopyRunner
             // way (scripts spawn children via cmd.exe / powershell.exe) so nothing outlives
             // the job, then report which it was.
             var userCancelled = cancellationToken.IsCancellationRequested;
+            // M9/(16) accepted residual: the HasExited guard skips the tree-kill once the
+            // script's main process already exited; any grandchildren then have no tree
+            // left to enumerate from proc. The window is microseconds and the job's own
+            // logging is unaffected, so this is documented rather than restructured.
             try { if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* best effort */ }
             return userCancelled ? ScriptOutcome.Cancelled : ScriptOutcome.TimedOut;
         }
         catch
         {
+            // Same HasExited guard window as above (M9/(16) accepted residual).
             try { if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* best effort */ }
             return ScriptOutcome.Failed;
         }

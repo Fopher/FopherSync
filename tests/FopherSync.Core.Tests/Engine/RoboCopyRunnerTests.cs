@@ -144,13 +144,114 @@ public class RoboCopyRunnerTests : IDisposable
         };
 
         var runner = new RoboCopyRunner();
-        // Dry run: robocopy /L cannot damage anything; the point is the post-script gate
-        // (backup already succeeded, so a post-script problem must never fail the job).
-        var record = await runner.RunJobAsync(job, logDir, isDryRun: true, cancellationToken: default, defaultRetention: 5);
+        // Real run in temp dirs (robocopy /E copies one file src->dst, harmless); the point
+        // is the post-script gate: the backup already succeeded, so a post-script problem
+        // must never fail the job. M9/(15): scripts only execute on real runs now, so this
+        // can no longer ride the isDryRun path.
+        var record = await runner.RunJobAsync(job, logDir, isDryRun: false, cancellationToken: default, defaultRetention: 5);
 
         Assert.NotEqual(JobStatus.Failed, record.Status);
         Assert.Contains("Post-backup script", record.ExitSummary);
-        Assert.Contains("non-zero exit code", record.ExitSummary);
+        // M9/(14): the Failed outcome is worded generically (launch failure OR non-zero exit).
+        Assert.Contains("failed or could not be started", record.ExitSummary);
+        Assert.DoesNotContain("non-zero exit code", record.ExitSummary);
+    }
+
+    [Fact]
+    public async Task RunJob_DryRun_SkipsScriptHooks()
+    {
+        // M9/(15): a dry run must never execute real scripts (a preview cannot run
+        // user code); both hooks are acknowledged with a skip line instead.
+        var dir = NewTempDir("fs_e2e_");
+        var src = Directory.CreateDirectory(Path.Combine(dir, "src")).FullName;
+        File.WriteAllText(Path.Combine(src, "a.txt"), "hello");
+        var dst = Directory.CreateDirectory(Path.Combine(dir, "dst")).FullName;
+        var logDir = Path.Combine(dir, "logs");
+        var marker = Path.Combine(dir, "hook_ran.txt");
+        var bat = WriteBat(dir, "marker.bat", $"echo ran > \"{marker}\"");
+
+        var job = new BackupJob
+        {
+            Name = "E2E DryRun ScriptSkip",
+            SourcePath = src,
+            DestinationPath = dst,
+            PreBackupScript = bat,
+            PostBackupScript = bat,
+            ScriptTimeoutSeconds = 30,
+            KeepIterations = false
+        };
+
+        var lines = new List<string>();
+        var runner = new RoboCopyRunner();
+        runner.OnOutputLine += lines.Add;
+        var record = await runner.RunJobAsync(job, logDir, isDryRun: true, cancellationToken: default, defaultRetention: 5);
+
+        Assert.False(File.Exists(marker), "a dry run must not execute script hooks");
+        Assert.Contains(lines, l => l.Contains("[PRE-SCRIPT] Skipped"));
+        Assert.Contains(lines, l => l.Contains("[POST-SCRIPT] Skipped"));
+        Assert.NotEqual(JobStatus.Failed, record.Status);
+    }
+
+    [Fact]
+    public async Task ExecuteScript_AlreadyCancelled_ReturnsCancelled_WithoutLaunching()
+    {
+        // M9/(20): an already-cancelled caller token must not launch a process at all
+        // (fail fast instead of launching just to kill immediately).
+        var dir = NewTempDir("fs_script_");
+        var marker = Path.Combine(dir, "ran.txt");
+        var bat = WriteBat(dir, "marker.bat", $"echo ran > \"{marker}\"");
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var outcome = await RoboCopyRunner.ExecuteScriptAsync(bat, timeoutSeconds: 30, cts.Token);
+
+        Assert.Equal(RoboCopyRunner.ScriptOutcome.Cancelled, outcome);
+        await Task.Delay(200); // give any stray launch a chance to appear
+        Assert.False(File.Exists(marker), "the script must not launch on an already-cancelled token");
+    }
+
+    [Fact]
+    public async Task ExecuteScript_TreeKill_KillsSpawnedChildToo()
+    {
+        // M9/(17): after a timeout tree-kill, the script's spawned child must die too.
+        // The child writes its own PID file; the test then proves that PID is gone.
+        var dir = NewTempDir("fs_script_");
+        var pidFile = Path.Combine(dir, "child_pid.txt");
+        var childBat = WriteBat(dir, "child.bat",
+            $"powershell -NoProfile -Command \"$PID | Set-Content -Path '{pidFile}' -Encoding ascii; Start-Sleep -Seconds 30\"");
+        var parentBat = WriteBat(dir, "parent.bat",
+            $"start \"\" /min cmd /c \"{childBat}\" & ping -n 12 127.0.0.1 >nul");
+
+        // 6s timeout: long enough for the spawned PowerShell child to boot and write
+        // its PID file (~1-2s), short enough to keep the test quick.
+        var outcome = await RoboCopyRunner.ExecuteScriptAsync(parentBat, timeoutSeconds: 6, CancellationToken.None);
+        Assert.Equal(RoboCopyRunner.ScriptOutcome.TimedOut, outcome);
+
+        // The PID file should already exist (the child wrote it before the kill).
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!File.Exists(pidFile) && DateTime.UtcNow < deadline)
+            await Task.Delay(100);
+        Assert.True(File.Exists(pidFile), "the spawned child never wrote its PID file");
+
+        int childPid = int.Parse((await File.ReadAllTextAsync(pidFile)).Trim());
+        // Poll briefly: process teardown after Kill(entireProcessTree) is not instant.
+        bool childAlive = true;
+        DateTime killDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < killDeadline)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(childPid);
+                if (p.HasExited) { childAlive = false; break; }
+            }
+            catch (ArgumentException)
+            {
+                childAlive = false; // PID gone entirely
+                break;
+            }
+            await Task.Delay(100);
+        }
+        Assert.False(childAlive, $"child PID {childPid} survived the tree-kill");
     }
 
     // ---- L3: TrimLogBuffer (pure, internal) ----
@@ -200,6 +301,25 @@ public class RoboCopyRunnerTests : IDisposable
         var sb = new StringBuilder(new string('x', RoboCopyRunner.MaxLogBufferChars + 100));
         RoboCopyRunner.TrimLogBuffer(sb);
         Assert.Equal(RoboCopyRunner.MaxLogBufferChars / 2, sb.Length);
+    }
+
+    [Fact]
+    public void TrimLogBuffer_HugeLine_BoundedSearch_KeepsAtLeastQuarterCap()
+    {
+        // M9/(24): one uninterrupted line spanning the whole retained window puts its
+        // terminating newline beyond the CAP/4 search bound. The huge line starts
+        // BEFORE keepFrom and runs past the bound, so the bounded search finds no
+        // newline and drops exactly keepFrom chars (CAP/2 survives). The pre-M9
+        // unbounded search would instead find the late newline and keep only ~6 chars,
+        // so Assert.Equal(CAP/2) fails loudly against the old shape.
+        var sb = new StringBuilder();
+        sb.AppendLine(new string('x', RoboCopyRunner.MaxLogBufferChars)); // no internal newline
+        sb.AppendLine("tail");
+
+        RoboCopyRunner.TrimLogBuffer(sb);
+
+        Assert.Equal(RoboCopyRunner.MaxLogBufferChars / 2, sb.Length);
+        Assert.EndsWith("tail", sb.ToString().TrimEnd());
     }
 
     [Fact]

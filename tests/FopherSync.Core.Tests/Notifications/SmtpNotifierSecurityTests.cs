@@ -163,4 +163,25 @@ public class SmtpNotifierSecurityTests
         Assert.Contains("FopherSync: FAILED", failure, StringComparison.Ordinal);
         Assert.Contains("#D32F2F", failure, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BuildSubject_StripsCRLF_CannotInjectHeaders()
+    {
+        // M9/(29): a hand-edited job name carrying CR/LF must not survive into the
+        // subject (MIME header injection defense).
+        var payload = new NotificationPayload
+        {
+            JobName = "Evil\r\nX-Mailer: injected",
+            Status = JobStatus.Success,
+            Summary = "Done",
+            Timestamp = DateTime.UtcNow,
+        };
+
+        var subject = SmtpNotifier.BuildSubject(payload, "SUCCESS");
+
+        Assert.DoesNotContain("\r", subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", subject, StringComparison.Ordinal);
+        Assert.StartsWith("[FopherSync] ", subject, StringComparison.Ordinal);
+        Assert.EndsWith(" - SUCCESS", subject, StringComparison.Ordinal);
+    }
 }

@@ -8,6 +8,14 @@ namespace FopherSync.Notifications;
 
 public class SmtpNotifier : INotifier
 {
+    /// <summary>
+    /// M9/(27): const marker appended to the success message when a send went out
+    /// WITHOUT TLS (the allow-insecure opt-in path). Callers that log notification
+    /// results check for it and emit an audit line, so a successful-but-insecure
+    /// send leaves a trace without a log sink being plumbed into the notifier.
+    /// </summary>
+    public const string InsecureSendMarker = "[INSECURE-SEND]";
+
     private readonly NotificationSettings _settings;
 
     public string ChannelName => "Email (SMTP)";
@@ -57,9 +65,7 @@ public class SmtpNotifier : INotifier
                 $"Use full email addresses (name@domain) in the recipient and username/sender fields. Details: {ex.Message}");
         }
 
-        // Belt-and-braces: strip CR/LF so a hand-edited job name cannot inject MIME headers.
-        var safeJobName = payload.JobName.Replace('\r', ' ').Replace('\n', ' ');
-        message.Subject = $"[FopherSync] {safeJobName} - {statusWord}";
+        message.Subject = BuildSubject(payload, statusWord);
 
         var bodyBuilder = new BodyBuilder();
 
@@ -88,7 +94,10 @@ public class SmtpNotifier : INotifier
             await client.SendAsync(message, cancellationToken);
             await client.DisconnectAsync(true, cancellationToken);
 
-            return (true, "Email alert sent successfully.");
+            // M9/(27): mark a successful-but-insecure send (TLS off behind the explicit
+            // allow-insecure opt-in) so callers can log an audit line. See InsecureSendMarker.
+            var insecureNote = secureOption == SecureSocketOptions.None ? $" {InsecureSendMarker}" : string.Empty;
+            return (true, $"Email alert sent successfully.{insecureNote}");
         }
         catch (Exception ex)
         {
@@ -102,7 +111,7 @@ public class SmtpNotifier : INotifier
         {
             JobName = "Test Email Verification",
             Status = JobStatus.Success,
-            Summary = "Your SMTP email settings are correctly configured for FopherSync!",
+            Summary = "Your SMTP email settings are correctly configured for FopherSync.",
             Timestamp = DateTime.UtcNow,
             DurationSeconds = 0.8,
             FilesCopied = 1,
@@ -133,6 +142,18 @@ public class SmtpNotifier : INotifier
         // Encryption off: permitted ONLY behind the explicit allow-insecure opt-in
         // (trusted local/LAN relays that genuinely cannot do TLS).
         return settings.SmtpAllowInsecure ? SecureSocketOptions.None : null;
+    }
+
+    /// <summary>
+    /// M9/(29): builds the email subject. Belt-and-braces: CR/LF in the job name is
+    /// stripped so a hand-edited name cannot inject MIME headers. Extracted (internal
+    /// static, same precedent as BuildHtmlBody) so the sanitization is directly
+    /// unit-testable.
+    /// </summary>
+    internal static string BuildSubject(NotificationPayload payload, string statusWord)
+    {
+        var safeJobName = payload.JobName.Replace('\r', ' ').Replace('\n', ' ');
+        return $"[FopherSync] {safeJobName} - {statusWord}";
     }
 
     /// <summary>

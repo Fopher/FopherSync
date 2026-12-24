@@ -128,7 +128,8 @@ procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1, dwItem2: 
 // clear. It checks (1) any running robocopy.exe - machine-wide, so it also
 // catches orphans left by pre-M8 kills - and (2) any H5 job sidecar in
 // %LOCALAPPDATA%\FopherSync\locks whose recorded PID is still alive (a stale
-// sidecar from a killed process does not block). Fail-open: if the probe
+// sidecar from a killed process does not block, unless its PID was recycled).
+// Fail-open: if the probe
 // itself cannot run, the guards proceed (PowerShell is present on every
 // supported Windows version). Note: under an elevated install by a DIFFERENT
 // Windows account the per-user sidecars are not visible; the machine-wide

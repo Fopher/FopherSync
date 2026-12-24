@@ -56,7 +56,7 @@
                                 <TextBlock Text="  In the ntfy app (or website), tap the '+' button, type a private topic name only you know (for example: purple-otter-42-x7), and tap 'Subscribe'." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
 
                                 <TextBlock Text="• Step 3: Enter Topic in FopherSync &amp; Test" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,2" />
-                                <TextBlock Text="  In FopherSync, enter the exact same topic name into the 'ntfy Topic' field, make sure 'Enable' is checked, and click 'Send Test Push'!" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="  In FopherSync, enter the exact same topic name into the 'ntfy Topic' field, make sure 'Enable' is checked, and click 'Send Test Push'." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
 
@@ -64,16 +64,16 @@
                         <Border Background="#1C2333" BorderBrush="{StaticResource AccentBlueBrush}" BorderThickness="1" CornerRadius="6" Padding="14">
                             <StackPanel>
                                 <TextBlock Text="🔒  How to Keep Your Alerts Private" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" FontSize="13" Margin="0,0,0,6" />
-                                <TextBlock Text="On ntfy's free public server, channels don't use passwords—the topic name itself is your password. Anyone who guesses the name can view alerts." FontSize="12" Foreground="#D1D5DB" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <TextBlock Text="On ntfy's free public server, channels don't use passwords. The topic name itself is your password. Anyone who guesses the name can view alerts." FontSize="12" Foreground="#D1D5DB" TextWrapping="Wrap" Margin="0,0,0,8" />
 
                                 <Border Background="{StaticResource BgDarkBrush}" CornerRadius="4" Padding="10" Margin="0,0,0,8">
                                     <StackPanel>
                                         <TextBlock Text="• ❌ Public &amp; Guessable:  'FopherSync' or 'Backups'" FontSize="12" Foreground="#FF8A80" Margin="0,0,0,4" />
-                                        <TextBlock Text="• ✅ Private &amp; Secret:     'FopherSync-cmcha-7291'" FontSize="12" Foreground="{StaticResource SuccessGreenBrush}" />
+                                        <TextBlock Text="• ✅ Private &amp; Secret:     'quiet-river-9317'" FontSize="12" Foreground="{StaticResource SuccessGreenBrush}" />
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="💡 Rule of thumb: Simply add random numbers, initials, or characters to your topic name so nobody else can guess it!" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <TextBlock Text="💡 Rule of thumb: Simply add random words and numbers to your topic name so nobody else can guess it." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
 
                                 <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap">
                                     <Run Text="Want full control? Paid ntfy.sh accounts can reserve topics, or you can run your own server: " />

@@ -18,18 +18,35 @@ public class TaskSchedulerService
 
     private readonly List<string> _warnings = new();
 
+    // M9/(5): housekeeping successes (e.g. a duplicate task removed cleanly) are kept
+    // separate from failures so the UI can frame them correctly.
+    private readonly List<string> _notices = new();
+
     /// <summary>
     /// H4(i): non-fatal issues from the last sync (advanced settings not applied,
     /// duplicate task not removable, ...). The UI must surface these; they are never
-    /// Debug.WriteLine-only.
+    /// Debug.WriteLine-only. M9/(5): housekeeping SUCCESSES (e.g. a duplicate task
+    /// removed cleanly) travel in the separate Notices channel so they never sit
+    /// under a failure-framed umbrella.
     /// </summary>
     public IReadOnlyList<string> Warnings => _warnings;
+
+    /// <summary>Non-fatal housekeeping successes from the last sync (M9/(5)).</summary>
+    public IReadOnlyList<string> Notices => _notices;
 
     /// <summary>Returns the accumulated warnings and clears the list (for one-time display).</summary>
     public IReadOnlyList<string> DrainWarnings()
     {
         var copy = _warnings.ToList();
         _warnings.Clear();
+        return copy;
+    }
+
+    /// <summary>Returns the accumulated notices and clears the list (for one-time display).</summary>
+    public IReadOnlyList<string> DrainNotices()
+    {
+        var copy = _notices.ToList();
+        _notices.Clear();
         return copy;
     }
 
@@ -42,6 +59,7 @@ public class TaskSchedulerService
         LastError = null;
         LastOutput = null;
         _warnings.Clear();
+        _notices.Clear();
 
         var success = SyncMasterScheduleCore(settings, executablePath, requireHighestPrivileges);
 
@@ -192,7 +210,8 @@ public class TaskSchedulerService
             {
                 var (delExit, _, delError) = RunSchtasks($"/Delete /TN \"{name}\" /F");
                 if (delExit == 0)
-                    _warnings.Add($"Removed duplicate scheduled task '{name}' (consolidated into '{TaskName}').");
+                    // M9/(5): housekeeping success, not a failure - notices channel.
+                    _notices.Add($"Removed duplicate scheduled task '{name}' (consolidated into '{TaskName}').");
                 else
                     _warnings.Add($"Could not remove duplicate scheduled task '{name}': {delError}");
             }
@@ -268,7 +287,7 @@ public class TaskSchedulerService
                 $"$t.Settings.WakeToRun = ${(settings.WakeToRun ? "true" : "false")}; " +
                 // AGENTS.md invariant: StartWhenAvailable is ALWAYS true (run ASAP when the
                 // scheduled time was missed). The old CatchupIfMissed setting could turn it
-                // off; it is clamped here (the setting itself is removed with L2 at M9).
+                // off; it is clamped here (the dead setting was removed with L2 in M9).
                 $"$t.Settings.StartWhenAvailable = $true; " +
                 $"$t.Settings.DisallowStartIfOnBatteries = $false; " +
                 $"$t.Settings.StopIfGoingOnBatteries = $false; " +
