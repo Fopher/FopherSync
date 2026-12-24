@@ -115,7 +115,7 @@ FopherSync includes complete uninstallation support that eliminates orphaned fil
 Open **Windows Settings** -> **Apps** -> **Installed apps** (or **Add or remove programs**), locate **FopherSync**, and click **Uninstall**. The uninstaller will:
 - Gracefully close any background system tray processes.
 - Unregister and delete scheduled tasks from Windows Task Scheduler (`FopherSync`, `FopherSync Backup`).
-- Prompt you whether to remove or preserve your backup job configurations, history database, and logs.
+- Preserve your backup job configurations, history database, and logs. This route runs silently and never removes user data; to remove them too, run the Start Menu uninstaller ("Uninstall FopherSync") and choose the data-removal option (Yes in the prompt, or the "Also delete..." checkbox in the standalone wizard), or use the Option B tool.
 - Remove all shortcuts (Desktop, Start Menu, Startup) and delete the installation directory completely.
 
 The uninstall is refused while a backup job is running, so an in-progress backup is never interrupted mid-copy. Wait for it to finish, then try again.

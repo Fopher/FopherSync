@@ -182,6 +182,35 @@ begin
     Result := '';
 end;
 
+// M10 hardening (2026-12-23): a silent uninstall (/SILENT, /VERYSILENT - the
+// registered QuietUninstallString and the Windows Settings "Uninstall" button)
+// must never prompt and never delete user data. The purge prompt below is a
+// Yes-default dialog; in a click-through silent flow it is a data-loss trap,
+// and under /VERYSILENT its return value is not a real user choice. Consistent
+// with L9 (GUI purge checkbox default unchecked; -PurgeUserData dropped from
+// QuietUninstallString): the quiet path keeps data, purging is an explicit
+// GUI choice (or the standalone PS1 uninstaller's -PurgeUserData flag).
+// ParamCount/ParamStr see the forwarded non-internal uninstall parameters
+// (Inno filters out automatic internal params like /SECONDPHASE= before the
+// script runs); /SUPPRESSMSGBOXES is included because a suppressed prompt is
+// also not a real user choice (safe direction: keep data).
+// Syntax note: Pascal Script string = is case-sensitive, so each param is
+// UpperCase-normalized; the body uses only core support functions (no
+// Exit-with-value or Break reliance). Docs-verified 2026-12-23.
+function IsSilentUninstall: Boolean;
+var
+  I: Integer;
+  P: String;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    P := UpperCase(ParamStr(I));
+    if (P = '/SILENT') or (P = '/VERYSILENT') or (P = '/SUPPRESSMSGBOXES') then
+      Result := True;
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDataDir, LegacyDir, AppDir: String;
@@ -204,19 +233,24 @@ begin
     Exec('schtasks.exe', '/Delete /TN "RoboCopyPlus" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('schtasks.exe', '/Delete /TN "RoboCopyPlus Backup" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-    // Prompt user to delete user configurations, history database, and logs
-    DelData := MsgBox('Do you also want to remove all FopherSync backup job profiles, settings, history databases, and logs from this computer?' + #13#10#13#10 +
-                      'Select "Yes" for a clean removal, or "No" to preserve your backup jobs for future installation.',
-                      mbConfirmation, MB_YESNO);
-    if DelData = IDYES then
+    // Prompt user to delete user configurations, history database, and logs.
+    // GUI uninstalls only: silent uninstalls skip the prompt and keep all
+    // user data (IsSilentUninstall above).
+    if not IsSilentUninstall then
     begin
-      AppDataDir := ExpandConstant('{localappdata}\FopherSync');
-      if DirExists(AppDataDir) then
-        DelTree(AppDataDir, True, True, True);
+      DelData := MsgBox('Do you also want to remove all FopherSync backup job profiles, settings, history databases, and logs from this computer?' + #13#10#13#10 +
+                        'Select "Yes" for a clean removal, or "No" to preserve your backup jobs for future installation.',
+                        mbConfirmation, MB_YESNO);
+      if DelData = IDYES then
+      begin
+        AppDataDir := ExpandConstant('{localappdata}\FopherSync');
+        if DirExists(AppDataDir) then
+          DelTree(AppDataDir, True, True, True);
 
-      LegacyDir := ExpandConstant('{localappdata}\RoboCopyPlus');
-      if DirExists(LegacyDir) then
-        DelTree(LegacyDir, True, True, True);
+        LegacyDir := ExpandConstant('{localappdata}\RoboCopyPlus');
+        if DirExists(LegacyDir) then
+          DelTree(LegacyDir, True, True, True);
+      end;
     end;
   end;
 
