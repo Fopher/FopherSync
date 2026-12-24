@@ -165,7 +165,7 @@ $lblWelcomeTitle.Size = New-Object System.Drawing.Size(450, 30)
 $pageWelcome.Controls.Add($lblWelcomeTitle)
 
 $lblWelcomeBody = New-Object System.Windows.Forms.Label
-$lblWelcomeBody.Text = "This will install FopherSync 1.0.0 on your computer.`n`nFopherSync is a fast, reliable Windows backup utility with multi-channel alerting, scheduled catch-up execution, and comprehensive safety rails.`n`nIt includes the complete End User License Agreement (EULA) and Open Source License terms in the installation directory.`n`nClick Next to continue, or Cancel to exit Setup."
+$lblWelcomeBody.Text = "This will install FopherSync 1.9.0 on your computer.`n`nFopherSync is a fast, reliable Windows backup utility with multi-channel alerting, scheduled catch-up execution, and comprehensive safety rails.`n`nIt includes the complete End User License Agreement (EULA) and Open Source License terms in the installation directory.`n`nClick Next to continue, or Cancel to exit Setup."
 $lblWelcomeBody.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
 $lblWelcomeBody.Location = New-Object System.Drawing.Point(30, 80)
 $lblWelcomeBody.Size = New-Object System.Drawing.Size(450, 180)
@@ -568,7 +568,7 @@ $btnNext.Add_Click({
                 }
                 if (!(Test-Path $regRoot)) { New-Item -Path $regRoot -Force | Out-Null }
                 Set-ItemProperty -Path $regRoot -Name "DisplayName" -Value "FopherSync" -Force
-                Set-ItemProperty -Path $regRoot -Name "DisplayVersion" -Value "1.0.0" -Force
+                Set-ItemProperty -Path $regRoot -Name "DisplayVersion" -Value "1.9.0" -Force
                 Set-ItemProperty -Path $regRoot -Name "Publisher" -Value "Fopher" -Force
                 Set-ItemProperty -Path $regRoot -Name "InstallLocation" -Value $targetDir -Force
                 Set-ItemProperty -Path $regRoot -Name "UninstallString" -Value "`"$targetDir\Uninstall.bat`"" -Force

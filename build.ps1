@@ -58,7 +58,13 @@ if ($iscc) {
     Write-Host "Compiling classic setup installer with Inno Setup ($iscc)..." -ForegroundColor Cyan
     if (!(Test-Path "dist")) { New-Item -ItemType Directory -Path "dist" -Force | Out-Null }
     & $iscc "packaging\installer.iss"
-    Write-Host "Installer generated in dist\FopherSync_Setup_v1.0.0.exe" -ForegroundColor Green
+    $setupExe = Get-ChildItem "dist" -Filter "FopherSync_Setup_v*.exe" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($setupExe) {
+        Write-Host "Installer generated in dist\$($setupExe.Name)" -ForegroundColor Green
+    } else {
+        Write-Host "Installer compilation finished - check dist\ for FopherSync_Setup_v*.exe" -ForegroundColor Yellow
+    }
 } else {
     Write-Host "Inno Setup compiler (ISCC.exe) not found in standard paths." -ForegroundColor Yellow
     Write-Host "Install Inno Setup 6 (https://jrsoftware.org/isdl.php) to compile packaging\installer.iss," -ForegroundColor Yellow

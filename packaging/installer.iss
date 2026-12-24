@@ -2,7 +2,7 @@
 ; Classic, user-friendly installation wizard with EULA, license agreement, and customizable options.
 
 #define MyAppName "FopherSync"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.9.0"
 #define MyAppPublisher "Fopher"
 #define MyAppURL "https://github.com/fopher/fophersync"
 #define MyAppExeName "FopherSync.exe"
@@ -42,7 +42,7 @@ LicenseFile=..\packaging\agreement.txt
 
 ; Output setup executable
 OutputDir=..\dist
-OutputBaseFilename=FopherSync_Setup_v1.0.0
+OutputBaseFilename=FopherSync_Setup_v{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 

@@ -15,6 +15,7 @@
     <Description>FopherSync</Description>
     <Title>FopherSync</Title>
     <Company>Fopher</Company>
+    <Version>1.9.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

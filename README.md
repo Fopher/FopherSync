@@ -87,7 +87,7 @@ Run the build script:
 ```powershell
 .\build.ps1
 ```
-If [Inno Setup 6](https://jrsoftware.org/isdl.php) is installed, it will automatically compile `packaging\installer.iss` into `dist\FopherSync_Setup_v1.0.0.exe`.
+If [Inno Setup 6](https://jrsoftware.org/isdl.php) is installed, it will automatically compile `packaging\installer.iss` into `dist\FopherSync_Setup_v1.9.0.exe`.
 
 #### Option B: Standalone Setup Wizard (Zero-Dependency)
 You can also launch the classic setup wizard directly without compiling Inno Setup:
