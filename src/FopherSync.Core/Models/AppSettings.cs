@@ -37,7 +37,7 @@ public class RemoteServerSettings
     public int WakeWaitSeconds { get; set; } = 90; // Max seconds to wait for server to come online
 
     public bool SleepServerAfterComplete { get; set; } = false;
-    public string RemoteSleepCommand { get; set; } = string.Empty; // Optional custom sleep command (e.g. psshutdown.exe \\FMC-SERVER -d -t 0)
+    public string RemoteSleepCommand { get; set; } = string.Empty; // Optional custom sleep command (e.g. psshutdown.exe \\MY-SERVER -d -t 0)
 
     // Optional Remote Credentials (for authenticated WinRM in home Workgroups)
     public string ServerUsername { get; set; } = string.Empty;

@@ -111,13 +111,13 @@
                         <Border Background="{StaticResource BgDarkBrush}" CornerRadius="6" Padding="12">
                             <StackPanel>
                                 <TextBlock Text="• Step 1: Set Server URL in FopherSync" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,2" />
-                                <TextBlock Text="  Replace https://ntfy.sh with your public domain (for example: https://ntfy.fopher.net)." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                <TextBlock Text="  Replace https://ntfy.sh with your public domain (for example: https://ntfy.example.com)." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
 
                                 <TextBlock Text="• Step 2: Configure Scoped Access Token" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,2" />
                                 <TextBlock Text="  If your server enforces 'deny-all' access control, generate an API token for your bot user ('ntfy token add &lt;user&gt;') and paste the resulting token (tk_...) into FopherSync. It is securely encrypted using Windows DPAPI." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
 
                                 <TextBlock Text="• Step 3: Configure Your Phone App" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,2" />
-                                <TextBlock Text="  In the ntfy mobile app Settings, set 'Default server' to your domain (e.g. https://ntfy.fopher.net) and use 'Manage users' to log into your account before subscribing to your topic." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="  In the ntfy mobile app Settings, set 'Default server' to your domain (e.g. https://ntfy.example.com) and use 'Manage users' to log into your account before subscribing to your topic." FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

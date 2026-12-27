@@ -187,7 +187,7 @@ public static class WakeOnLanService
 
         try
         {
-            // 1. If user supplied a custom command (e.g. psshutdown.exe \\FMC-SERVER -d -t 0)
+            // 1. If user supplied a custom command (e.g. psshutdown.exe \\MY-SERVER -d -t 0)
             if (!string.IsNullOrWhiteSpace(customCommand))
             {
                 var parts = customCommand.Trim().Split(' ', 2);
@@ -214,7 +214,7 @@ public static class WakeOnLanService
                 }
             }
 
-            var target = string.IsNullOrWhiteSpace(hostName) ? "FMC-SERVER" : hostName.Trim();
+            var target = string.IsNullOrWhiteSpace(hostName) ? "MY-SERVER" : hostName.Trim();
 
             // 2. Try Microsoft Sysinternals psshutdown.exe (uses standard Windows SMB/RPC - works in home Workgroups without WinRM configuration)
             try
@@ -327,7 +327,7 @@ public static class WakeOnLanService
     /// </summary>
     public static async Task<(bool Success, string Message)> ConfigureTrustedHostsAsync(string hostName)
     {
-        var target = string.IsNullOrWhiteSpace(hostName) ? "FMC-SERVER" : hostName.Trim();
+        var target = string.IsNullOrWhiteSpace(hostName) ? "MY-SERVER" : hostName.Trim();
         // M9/(34): same quote-corruption class as the sleep fallback - a bare " inside
         // the outer -Command region is consumed by powershell.exe's parsing, so build
         // the comma-joined value without any quotes inside the script.
@@ -413,7 +413,7 @@ public static class WakeOnLanService
         string password = "",
         Action<string>? logCallback = null)
     {
-        var target = string.IsNullOrWhiteSpace(hostName) ? "FMC-SERVER" : hostName.Trim();
+        var target = string.IsNullOrWhiteSpace(hostName) ? "MY-SERVER" : hostName.Trim();
         logCallback?.Invoke($"[PAIR] Testing network ping to '{target}'...");
 
         // 1. Ping check

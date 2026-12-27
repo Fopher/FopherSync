@@ -503,7 +503,7 @@ public partial class App : Application
         Log("All jobs complete. Saved metadata.");
 
         // If remote server sleep is enabled, send sleep signal to destination server
-        if (settings.RemoteServer.SleepServerAfterComplete)
+        if (settings.RemoteServer.SleepServerAfterComplete && !string.IsNullOrWhiteSpace(settings.RemoteServer.ServerHostName))
         {
             Log($"[REMOTE SLEEP] Signaling server '{settings.RemoteServer.ServerHostName}' to sleep...");
             await WakeOnLanService.ExecuteRemoteSleepAsync(

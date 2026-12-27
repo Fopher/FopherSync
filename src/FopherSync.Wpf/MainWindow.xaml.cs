@@ -1842,7 +1842,7 @@ public partial class MainWindow : Window
             await ExecuteJobAsync(job, isDryRun: false);
         }
 
-        if (_settings.RemoteServer.SleepServerAfterComplete)
+        if (_settings.RemoteServer.SleepServerAfterComplete && !string.IsNullOrWhiteSpace(_settings.RemoteServer.ServerHostName))
         {
             // M7 adjacent fix: the tray path was the only remote-sleep caller that did not
             // pass the stored credentials (the 2-arg overload sends them empty), so tray

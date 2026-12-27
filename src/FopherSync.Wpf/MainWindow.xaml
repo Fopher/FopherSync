@@ -731,7 +731,7 @@
                                                     <ColumnDefinition Width="8" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBox x:Name="EdtRemoteSleepCmd" Grid.Column="0" Text="" Height="34" VerticalContentAlignment="Center" Padding="8,4" Background="{DynamicResource BgDarkBrush}" ToolTip="e.g. psshutdown.exe \\FMC-SERVER -d -t 0 (Leave blank for default Windows remote sleep)" />
+                                                <TextBox x:Name="EdtRemoteSleepCmd" Grid.Column="0" Text="" Height="34" VerticalContentAlignment="Center" Padding="8,4" Background="{DynamicResource BgDarkBrush}" ToolTip="e.g. psshutdown.exe \\MY-SERVER -d -t 0 (Leave blank for default Windows remote sleep)" />
                                                 <Button x:Name="BtnTestRemoteSleep" Grid.Column="2" Content="⚡ Test Sleep Signal" Click="OnTestRemoteSleepClick"
                                                         Style="{StaticResource SecondaryButtonStyle}"
                                                         Background="{DynamicResource BgCardHoverBrush}" BorderBrush="{DynamicResource WarningAmberBrush}" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold"
@@ -859,7 +859,7 @@
                                             <ColumnDefinition Width="10" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="EdtNtfyServerUrl" Grid.Column="0" ToolTip="e.g. https://ntfy.sh or https://ntfy.fopher.net" />
+                                        <TextBox x:Name="EdtNtfyServerUrl" Grid.Column="0" ToolTip="e.g. https://ntfy.sh or https://ntfy.example.com" />
                                         <Button Grid.Column="2" Content="Reset to Default" Click="OnResetNtfyServerUrlClick" Style="{StaticResource SecondaryButtonStyle}" ToolTip="Reset server URL to https://ntfy.sh" />
                                     </Grid>
 

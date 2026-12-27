@@ -21,7 +21,7 @@
   - Closes or minimizes to the system tray, running invisibly in the background.
   - Silent headless CLI mode (`--run-job <id> --silent`) for zero-interruption scheduled execution.
 - **Tri-Channel Alerting (Instant Phone Alerts):**
-  - **ntfy (Primary Push):** Free, private push notifications straight to your phone via public `ntfy.sh` or your own self-hosted domain (e.g. `https://ntfy.fopher.net`) with DPAPI-encrypted Bearer token authentication.
+  - **ntfy (Primary Push):** Free, private push notifications straight to your phone via public `ntfy.sh` or your own self-hosted domain (e.g. `https://ntfy.example.com`) with DPAPI-encrypted Bearer token authentication.
   - **Discord Webhook:** Formatted status cards sent directly to your server.
   - **Gmail / SMTP:** Full HTML backup reports delivered to your inbox.
 - **SQLite & JSON Persistence:**
@@ -139,8 +139,8 @@ If you need to wipe leftovers immediately or performed an uninstallation without
 3. In the ntfy app on your phone, tap **+** and subscribe to that same topic name.
 4. Click **Send Test Push** in FopherSync Settings; your phone will chime instantly.
 
-### Using Self-Hosted ntfy / Custom Domain (e.g. ntfy.fopher.net)
-1. In FopherSync Settings, enter your custom **Server URL** (e.g. `https://ntfy.fopher.net`).
+### Using Self-Hosted ntfy / Custom Domain (e.g. ntfy.example.com)
+1. In FopherSync Settings, enter your custom **Server URL** (e.g. `https://ntfy.example.com`).
 2. If your server enforces access control (`deny-all`), enter your bot/user API token (`tk_...`) into the **Access Token** field.
 3. In your phone's ntfy app Settings, set **Default server** to your custom domain and log into your account before subscribing to your topic.
 4. Click **Send Test Push** to verify the end-to-end authenticated flow.
