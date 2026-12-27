@@ -30,3 +30,11 @@
 ## 4. Task Scheduler & Headless Execution
 - **Sleep Catchup:** Windows Task Scheduler task definitions must always specify `StartWhenAvailable = true`.
 - **Silent Headless CLI:** Invocations using `--run-job <id> --silent` must execute invisibly without modal dialogs or blocking console prompts.
+
+## 5. Rebuild & Desktop Shortcut
+- **Canonical checkout only:** Rebuilds always run in `X:\Fopher\Code\FopherSync` (the canonical checkout on `main`), never in an OpenCode worktree, so `dist` and the desktop shortcut always match the binary that was built.
+- **Always use `build.ps1`:** Run `.\build.ps1` from the repo root for any rebuild that should reach the desktop; never bare `dotnet build`. The script enforces the proof gate (build, publish, and the full test suite must pass) before it touches `dist` or refreshes the desktop shortcut, and it stops before touching either if a `FopherSync` process is still running.
+- **Never re-point at a failed build:** The desktop shortcut (`FopherSync.lnk` on the Desktop, plus any FopherSync shortcuts in the Start Menu folders) may only be refreshed after the proof gate passes. If a proof-gate stage (build, tests, or the installer-source publish) fails, `dist` and the shortcut keep the previous working build; a failure after `dist` is refreshed only guarantees the shortcut is not re-pointed.
+- **Shortcut ownership:** `FixDesktopShortcuts` (`MainWindow.xaml.cs`) and step 4 of `Generate-AppIcon.ps1` only fix the icon and description; neither ever changes the shortcut target. `build.ps1` step 4 is the only place that retargets existing Desktop and Start Menu shortcuts to `dist\FopherSync.exe`; the installer and Setup wizard create their own shortcuts pointing at the installed copy.
+- **dist hygiene:** `dist` is gitignored; never commit its contents. Never delete `FopherSync_Setup_v*.exe` (Inno Setup installer) or `psshutdown.exe` from `dist`; the single-file publish and shortcut refresh must preserve them.
+- **Verify after rebuild:** Confirm `dist\FopherSync.exe` was produced by the run just completed (fresh timestamp, file version 1.9.0), the Desktop shortcut target/working directory/icon are correct, and the app launches once from the shortcut.
