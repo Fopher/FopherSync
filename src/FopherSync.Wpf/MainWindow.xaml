@@ -985,8 +985,8 @@
                                                     <ColumnDefinition Width="230" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="• AI Engineering Partner:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="Antigravity (Google DeepMind)" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="0" Text="• AI Engineering Partners:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Top" />
+                                                <TextBlock Grid.Column="1" Text="Antigravity (Google DeepMind) &amp; OpenCode (Basalt-Ada)" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Top" TextWrapping="Wrap" />
                                             </Grid>
 
                                             <Grid Margin="0,0,0,7">
@@ -994,8 +994,8 @@
                                                     <ColumnDefinition Width="230" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="• AI Models:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="Gemini 3.8 Flash, Claude Opus &amp; Sonnet" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="0" Text="• AI Models:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Top" />
+                                                <TextBlock Grid.Column="1" Text="Gemini 3.8 Flash, Claude Opus &amp; Sonnet, Muse Glimmer 1.5 30B &amp; Qwen 4 35B-A3B (both on Basalt-Ada)" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" FontSize="12" VerticalAlignment="Top" TextWrapping="Wrap" />
                                             </Grid>
 
                                             <Grid Margin="0,0,0,7">
