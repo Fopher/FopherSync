@@ -38,7 +38,7 @@ public static class TaskXmlMerger
         if (string.IsNullOrWhiteSpace(executablePath))
             throw new InvalidDataException("The executable path is empty; cannot merge.");
 
-        var doc = XDocument.Parse(existingXml);
+        var doc = ParseGuarded(existingXml);
         var root = doc.Root ?? throw new InvalidDataException("The task XML has no root element.");
 
         // 1. Daily trigger: point StartBoundary at today's date with the requested time.
@@ -88,6 +88,40 @@ public static class TaskXmlMerger
     private static XElement? FirstDescendant(XElement root, string localName)
     {
         return root.Descendants().FirstOrDefault(e => e.Name.LocalName == localName);
+    }
+
+    /// <summary>
+    /// Strips a leading BOM and surrounding whitespace, then rejects anything that is
+    /// not XML at the root level: the first character must be '&lt;' and no control
+    /// characters (other than tab/CR/LF) may appear. A corrupted decode must surface
+    /// as a clear InvalidDataException, never a raw XmlException from the parser.
+    /// </summary>
+    private static XDocument ParseGuarded(string existingXml)
+    {
+        var text = existingXml ?? string.Empty;
+        if (text.Length > 0 && text[0] == '\uFEFF')
+            text = text.Substring(1);
+        text = text.Trim();
+
+        if (text.Length == 0)
+            throw new InvalidDataException("The existing task XML is empty; cannot merge.");
+        if (text[0] != '<')
+            throw new InvalidDataException($"The existing task XML does not start with '<' (first character U+{(int)text[0]:X4}); the scheduled-task query output was not XML.");
+        foreach (var c in text)
+        {
+            if (c == '\t' || c == '\r' || c == '\n') continue;
+            if (char.IsControl(c))
+                throw new InvalidDataException("The existing task XML contains control characters; the scheduled-task query output was corrupted.");
+        }
+
+        try
+        {
+            return XDocument.Parse(text);
+        }
+        catch (XmlException ex)
+        {
+            throw new InvalidDataException($"The existing task XML could not be parsed: {ex.Message}", ex);
+        }
     }
 
     private static void SetChildValue(XElement parent, string localName, string value)

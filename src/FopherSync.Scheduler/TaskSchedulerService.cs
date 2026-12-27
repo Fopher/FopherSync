@@ -1,9 +1,28 @@
 using System.Diagnostics;
+using System.Text;
 using FopherSync.Core.Models;
 using FopherSync.Core.Security;
 using FopherSync.Core.Services;
 
 namespace FopherSync.Scheduler;
+
+/// <summary>
+/// Classification of the last SyncMasterSchedule failure, so the UI can give the
+/// right remedy instead of always suggesting an Administrator run.
+/// </summary>
+public enum SchedulerErrorKind
+{
+    /// <summary>Unknown or unclassified failure.</summary>
+    None,
+    /// <summary>An Administrator run is required to register or update the task.</summary>
+    ElevationRequired,
+    /// <summary>schtasks create/update failed (access denied, invalid arguments, ...).</summary>
+    CreateFailed,
+    /// <summary>The existing task XML could not be merged (structure problem).</summary>
+    MergeFailed,
+    /// <summary>The existing task XML could not be read or decoded.</summary>
+    ReadFailed
+}
 
 public class TaskSchedulerService
 {
@@ -15,6 +34,9 @@ public class TaskSchedulerService
 
     public string? LastError { get; private set; }
     public string? LastOutput { get; private set; }
+
+    /// <summary>Classification of the last failure, so the UI can pick the right remedy.</summary>
+    public SchedulerErrorKind LastErrorKind { get; private set; } = SchedulerErrorKind.None;
 
     private readonly List<string> _warnings = new();
 
@@ -58,6 +80,7 @@ public class TaskSchedulerService
     {
         LastError = null;
         LastOutput = null;
+        LastErrorKind = SchedulerErrorKind.None;
         _warnings.Clear();
         _notices.Clear();
 
@@ -104,6 +127,7 @@ public class TaskSchedulerService
 
                 if (requireHighestPrivileges)
                 {
+                    LastErrorKind = SchedulerErrorKind.ElevationRequired;
                     LastError = "Administrator privileges are required to register or update the scheduled task with 'Run with highest privileges' (needed for jobs using Backup Mode & Preserve NTFS Permissions). Restart FopherSync as Administrator or run 'Run Once Only - Enable Task Scheduler Backups.bat'.";
                     return false;
                 }
@@ -112,10 +136,28 @@ public class TaskSchedulerService
             // H4(ii): when the task already exists, update it via XML round-trip merge
             // (/Query /XML -> merge -> /Create /XML) instead of a blind /Create /F, so rich
             // definitions survive (the registrar .bat's -RunLevel Highest, manual tweaks).
-            var (xmlExit, xmlOutput, _) = RunSchtasks($"/Query /TN \"{TaskName}\" /XML", System.Text.Encoding.Unicode);
-            if (xmlExit == 0 && !string.IsNullOrWhiteSpace(xmlOutput))
+            // Raw-byte capture + decode detection: schtasks emits UTF-8 bytes on current
+            // Windows even though the declaration says UTF-16 (verified 2026-12-27), so a
+            // blind UTF-16 decode corrupts the first character and the merge dies with
+            // "Data at the root level is invalid. Line 1, position 1."
+            var (xmlExit, xmlBytes, _) = RunSchtasksXml($"/Query /TN \"{TaskName}\" /XML");
+            if (xmlExit == 0 && xmlBytes.Length > 0)
             {
-                return UpdateExistingTask(xmlOutput, triggerTime, executablePath, requireHighestPrivileges, settings);
+                string existingXml;
+                try
+                {
+                    existingXml = DecodeSchtasksXmlBytes(xmlBytes);
+                }
+                catch (Exception ex)
+                {
+                    // Never fall through to a blind /Create /F: the task exists, and
+                    // recreating it would wipe rich definitions. Fail loudly instead.
+                    LastErrorKind = SchedulerErrorKind.ReadFailed;
+                    LastError = $"Could not read the existing scheduled task definition: {ex.Message}\nThe task was left untouched, and no fallback task was created.";
+                    return false;
+                }
+
+                return UpdateExistingTask(existingXml, triggerTime, executablePath, requireHighestPrivileges, settings);
             }
 
             // Task does not exist: fresh creation (nothing to preserve), then advanced settings.
@@ -134,6 +176,7 @@ public class TaskSchedulerService
             {
                 // M4(a): never fork a parallel "FopherSync Backup" task. Fail loudly; the UI
                 // surfaces LastError so the user can act (e.g. restart as Administrator).
+                LastErrorKind = SchedulerErrorKind.CreateFailed;
                 LastError = $"schtasks /Create failed (exit {exitCode}):\n{error}\n{output}";
                 return false;
             }
@@ -162,6 +205,7 @@ public class TaskSchedulerService
         }
         catch (Exception ex)
         {
+            LastErrorKind = SchedulerErrorKind.MergeFailed;
             LastError = $"Could not merge settings into the existing scheduled task definition: {ex.Message}\nThe task was left untouched, and no fallback task was created.";
             return false;
         }
@@ -169,14 +213,17 @@ public class TaskSchedulerService
         var tempFile = Path.Combine(Path.GetTempPath(), $"FopherSync-task-{Guid.NewGuid():N}.xml");
         try
         {
-            // schtasks' native task-XML encoding is UTF-16LE with BOM (matches /Query /XML output).
-            File.WriteAllText(tempFile, mergedXml, new System.Text.UnicodeEncoding(false, true));
+            // Write UTF-16LE with BOM. UnicodeEncoding(false, true): first arg is
+            // endianness (false = LE), second is BOM. Probe 2026-12-27: schtasks /Create
+            // /XML accepts UTF-16LE with or without BOM (create-exit=0 both ways).
+            File.WriteAllText(tempFile, mergedXml, new UnicodeEncoding(false, true));
 
             var (exitCode, output, error) = RunSchtasks($"/Create /TN \"{TaskName}\" /XML \"{tempFile}\" /F");
             if (exitCode != 0)
             {
                 // M4(a): fail loudly — never fork a parallel task. A common cause is a
                 // non-elevated app updating an elevated task (access denied).
+                LastErrorKind = SchedulerErrorKind.CreateFailed;
                 LastError = $"schtasks /Create /XML failed (exit {exitCode}):\n{error}\n{output}\n\nThe existing task was left untouched and no fallback task was created. If this task was registered with 'Run with highest privileges', restart FopherSync as Administrator to update it.";
                 return false;
             }
@@ -372,6 +419,92 @@ public class TaskSchedulerService
         process.WaitForExit(15000);
 
         return (process.ExitCode, output.Trim(), error.Trim());
+    }
+
+    /// <summary>
+    /// Runs schtasks.exe and returns (exitCode, raw stdout bytes, stderr). Used for
+    /// /Query /XML calls where the byte-level encoding must be detected rather than
+    /// assumed (see DecodeSchtasksXmlBytes). Other callers keep the text-based
+    /// RunSchtasks.
+    /// </summary>
+    private static (int exitCode, byte[] output, string error) RunSchtasksXml(string arguments)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "schtasks.exe",
+            Arguments = arguments,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        using var process = Process.Start(psi);
+        if (process == null)
+        {
+            return (-1, Array.Empty<byte>(), "Failed to launch schtasks.exe process.");
+        }
+
+        byte[] output;
+        using (var ms = new MemoryStream())
+        {
+            process.StandardOutput.BaseStream.CopyTo(ms);
+            output = ms.ToArray();
+        }
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit(15000);
+
+        return (process.ExitCode, output, error.Trim());
+    }
+
+    /// <summary>
+    /// Decodes raw bytes captured from `schtasks /Query ... /XML` into an XML string.
+    /// schtasks emits UTF-8 bytes on current Windows even though the declaration says
+    /// UTF-16, so a blind UTF-16 decode corrupts the first character ("Data at the
+    /// root level is invalid. Line 1, position 1."). Detection order: explicit BOM
+    /// (UTF-8 / UTF-16LE / UTF-16BE), then a NUL-pattern sample of the first 64 bytes
+    /// (UTF-16 ASCII text alternates NUL bytes), then strict UTF-8 (throws on invalid
+    /// bytes rather than silently degrading). Throws InvalidDataException on empty
+    /// input; never returns a fallback string.
+    /// </summary>
+    public static string DecodeSchtasksXmlBytes(byte[] bytes)
+    {
+        if (bytes == null || bytes.Length == 0)
+            throw new InvalidDataException("The scheduled-task XML query returned no bytes; cannot decode.");
+
+        try
+        {
+            // 1. Explicit BOM wins.
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                return new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3);
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+                return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+
+            // 2. NUL-pattern heuristic on the first 64 bytes: UTF-16LE ASCII text puts
+            //    NULs at odd indices, UTF-16BE at even indices. Require at least a quarter
+            //    of the sample to be NULs on one side and strictly more than the other, so
+            //    stray NULs in UTF-8 text cannot misfire.
+            int sample = Math.Min(64, bytes.Length);
+            int oddNuls = 0, evenNuls = 0;
+            for (int i = 0; i < sample; i++)
+            {
+                if (bytes[i] != 0) continue;
+                if ((i & 1) == 1) oddNuls++; else evenNuls++;
+            }
+            if (oddNuls >= sample / 4 && oddNuls > evenNuls)
+                return Encoding.Unicode.GetString(bytes);
+            if (evenNuls >= sample / 4 && evenNuls > oddNuls)
+                return Encoding.BigEndianUnicode.GetString(bytes);
+
+            // 3. Strict UTF-8: invalid bytes throw instead of replacing with U+FFFD.
+            return new UTF8Encoding(false, true).GetString(bytes);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new InvalidDataException("The scheduled-task XML query output could not be decoded (invalid UTF-8 bytes).", ex);
+        }
     }
 
     // Legacy cleanup helper — removes old per-job tasks if they exist

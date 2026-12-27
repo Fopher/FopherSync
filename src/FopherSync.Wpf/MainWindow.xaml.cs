@@ -905,10 +905,15 @@ public partial class MainWindow : Window
                 }
                 else
                 {
+                    // Merge/read failures are not fixed by elevation; only suggest an
+                    // Administrator run when the remedy could actually help.
+                    var hint = _schedulerService.LastErrorKind is SchedulerErrorKind.MergeFailed or SchedulerErrorKind.ReadFailed
+                        ? "The existing task was left untouched. Running FopherSync as Administrator will not change this outcome."
+                        : "Try running FopherSync as Administrator once.";
                     MessageBox.Show(
                         $"Job saved, but the scheduled task could not be updated in Windows Task Scheduler.\n\n" +
                         $"Error: {_schedulerService.LastError}\n\n" +
-                        "Try running FopherSync as Administrator once.",
+                        hint,
                         "Task Scheduler Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             }
@@ -1371,10 +1376,15 @@ public partial class MainWindow : Window
                 }
                 else
                 {
+                    // Merge/read failures are not fixed by elevation; only suggest an
+                    // Administrator run when the remedy could actually help.
+                    var hint = _schedulerService.LastErrorKind is SchedulerErrorKind.MergeFailed or SchedulerErrorKind.ReadFailed
+                        ? "The existing task was left untouched. Running FopherSync as Administrator will not change this outcome."
+                        : "Try running FopherSync as Administrator once to create the task.";
                     MessageBox.Show(
                         $"Settings saved, but the scheduled task could NOT be registered in Windows Task Scheduler.\n\n" +
                         $"Error: {_schedulerService.LastError}\n\n" +
-                        "Try running FopherSync as Administrator once to create the task.",
+                        hint,
                         "Task Scheduler Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
                 return;
