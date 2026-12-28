@@ -30,6 +30,7 @@
 ## 4. Task Scheduler & Headless Execution
 - **Sleep Catchup:** Windows Task Scheduler task definitions must always specify `StartWhenAvailable = true`.
 - **Silent Headless CLI:** Invocations using `--run-job <id> --silent` must execute invisibly without modal dialogs or blocking console prompts.
+- **Task XML Encoding Invariant (`TaskSchedulerService.DecodeSchtasksXmlBytes`):** `schtasks /Query /XML` emits UTF-8 bytes despite declaring `encoding="UTF-16"` (verified 2026-12-27). Never decode with a fixed encoding: detect by BOM, then NUL-pattern, then strict UTF-8. A decode failure must fail loudly and never fall through to a blind `/Create /F` (would wipe rich task definitions, e.g. `-RunLevel Highest`). The `/Create /XML` write is UTF-16LE with BOM: `UnicodeEncoding(false, true)` — first ctor arg is endianness, second is BOM.
 
 ## 5. Rebuild & Desktop Shortcut
 - **Canonical checkout only:** Rebuilds always run in `X:\Fopher\Code\FopherSync` (the canonical checkout on `main`), never in an OpenCode worktree, so `dist` and the desktop shortcut always match the binary that was built.
